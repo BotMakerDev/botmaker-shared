@@ -50,6 +50,15 @@ public record WaydroidStatus(Map<String, String> fields) {
         return "RUNNING".equalsIgnoreCase(field("Container"));
     }
 
+    /**
+     * Whether the session outlived its container: {@code Session: RUNNING} beside {@code Container: STOPPED}. The
+     * container service then refuses every {@code session start} ("Already tracking a session", measured
+     * 2026-11-28) until the session is stopped; a {@code FROZEN} container is not stale, a launch wakes it.
+     */
+    public boolean staleSession() {
+        return sessionRunning() && "STOPPED".equalsIgnoreCase(field("Container"));
+    }
+
     /** The container's IP, or {@link #DEFAULT_IP} when it hasn't announced one (session down). */
     public String ipAddress() {
         String ip = field("IP address");

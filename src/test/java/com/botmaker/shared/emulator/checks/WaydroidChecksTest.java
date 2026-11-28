@@ -129,6 +129,15 @@ class WaydroidChecksTest {
     }
 
     @Test
+    void aSessionWhoseContainerStoppedIsFixableAndStopsNoLaunch() {
+        CheckResult stale = WaydroidChecks.running("active", null,
+                WaydroidStatus.parse("Session:\tRUNNING\nContainer:\tSTOPPED"));
+        assertTrue(stale.fixable(), stale.reason());
+        assertEquals(WaydroidChecks.SESSION_STALE, stale.reason());
+        assertTrue(EmulatorChecks.stoppingLaunch(List.of(stale)).isEmpty(), "the launch ends a stale session itself");
+    }
+
+    @Test
     void anArmAndroidNeedsNoTranslator() {
         assertEquals(CheckState.OK, WaydroidChecks.translator(null,
                 NO_BRIDGE.replace("arch = x86_64", "arch = arm64"), "13").state());

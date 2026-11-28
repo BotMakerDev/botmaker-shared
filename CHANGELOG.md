@@ -16,6 +16,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ### Fixed
 
+- **A Waydroid session that outlived its container no longer blocks every start** (2026-11-28): with `Session:
+  RUNNING` beside `Container: STOPPED`, the container service refused each `session start` ("Already tracking a
+  session") and `waydroid_running` still said ok. `WaydroidStatus.staleSession` names that state; the check reports
+  it fixable, and ▶ Launch game and the check's fix end that session first (`WaydroidApps.endStaleSession`), so
+  Android boots with the boot budget.
 - **The tree read by `uiautomator dump` works over adb** (2026-11-28): `DumpReader` dumped to `/dev/tty`, which a
   shell without a terminal lacks (Waydroid: ENXIO), so once `u2.jar` gave up no tree was read again; it dumps to
   `/data/local/tmp/botmaker-tree.xml` and reads that back.

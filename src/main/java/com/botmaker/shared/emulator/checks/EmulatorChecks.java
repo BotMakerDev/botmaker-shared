@@ -43,7 +43,8 @@ public final class EmulatorChecks {
         return results.stream().filter(CheckResult::failed).filter(result -> switch (result.check()) {
             case WAYDROID_INSTALLED, EMULATOR_INSTALLED, INSTANCE_EXISTS -> true;
             case ADB_ENABLED -> result.fixable();
-            case WAYDROID_RUNNING -> !WaydroidChecks.SESSION_STOPPED.equals(result.reason());
+            case WAYDROID_RUNNING -> !WaydroidChecks.SESSION_STOPPED.equals(result.reason())
+                    && !WaydroidChecks.SESSION_STALE.equals(result.reason());
             default -> false;
         }).findFirst();
     }

@@ -168,7 +168,7 @@ public final class WaydroidApps {
         if (packageName == null || packageName.isBlank() || !WaydroidCli.available()) {
             return false;
         }
-        boolean sessionRunning = WaydroidStatus.read().sessionRunning();
+        boolean sessionRunning = !endStaleSession() && WaydroidStatus.read().sessionRunning();
         List<String> command = launchCommand(packageName, WaydroidResolution.read(sessionRunning),
                 WaydroidCli.onPath(Executables.GAMESCOPE), sessionRunning);
         try {
@@ -179,5 +179,20 @@ public final class WaydroidApps {
             Diag.log("[Emulator] waydroid app launch failed to spawn: " + e.getMessage());
             return false;
         }
+    }
+
+    /**
+     * Stops a session whose container stopped under it ({@link WaydroidStatus#staleSession()}), so the next start
+     * boots Android instead of failing in the container service.
+     *
+     * @return whether one was stopped
+     */
+    public static boolean endStaleSession() {
+        if (!WaydroidCli.available() || !WaydroidStatus.read().staleSession()) {
+            return false;
+        }
+        Diag.log("[Emulator] waydroid: the session outlived its container — stopping it before a start");
+        WaydroidCli.waydroid("session", "stop");
+        return true;
     }
 }

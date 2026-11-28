@@ -9,6 +9,7 @@ import com.botmaker.shared.emulator.EmulatorLiveness;
 import com.botmaker.shared.emulator.EmulatorReadiness;
 import com.botmaker.shared.emulator.PlatformId;
 import com.botmaker.shared.emulator.PlayStoreSetup;
+import com.botmaker.shared.emulator.WaydroidApps;
 import com.botmaker.shared.emulator.WaydroidCli;
 import com.botmaker.shared.emulator.WaydroidResolution;
 import com.botmaker.shared.emulator.WaydroidStatus;
@@ -91,7 +92,10 @@ public final class Fixes {
         return new Fix(EmulatorCheck.WAYDROID_RUNNING, List.of(
                 new Fix.AsRoot("Starting the waydroid-container service", () -> "active".equals(containerState())
                         ? null : "set -e\nsystemctl start waydroid-container\n"),
-                new Fix.AsUser("Starting Waydroid", words -> context.starter().start(words))),
+                new Fix.AsUser("Starting Waydroid", words -> {
+                    WaydroidApps.endStaleSession();
+                    return context.starter().start(words);
+                })),
                 () -> WaydroidChecks.running(containerState(), WaydroidCli.runAnyExit("journalctl", "-u",
                         "waydroid-container", "-n", "20", "-o", "cat", "--no-pager"), WaydroidStatus.read()));
     }

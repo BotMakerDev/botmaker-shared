@@ -45,6 +45,20 @@ class WaydroidPlatformTest {
         assertTrue(status.sessionRunning());
         assertTrue(status.containerRunning());
         assertEquals("192.168.240.112", status.ipAddress());
+        assertFalse(status.staleSession());
+    }
+
+    /**
+     * Measured 2026-11-28: the container stopped under a live session, and every {@code session start} after it
+     * failed in the container service with "Already tracking a session".
+     */
+    @Test
+    void aSessionWhoseContainerStoppedIsStale() {
+        WaydroidStatus stale = WaydroidStatus.parse("Session:\tRUNNING\nContainer:\tSTOPPED\nVendor type:\tMAINLINE");
+        assertTrue(stale.staleSession());
+        assertFalse(WaydroidStatus.parse(STOPPED).staleSession());
+        assertFalse(WaydroidStatus.parse("Session:\tRUNNING\nContainer:\tFROZEN").staleSession(),
+                "a frozen container wakes on the next launch");
     }
 
     @Test

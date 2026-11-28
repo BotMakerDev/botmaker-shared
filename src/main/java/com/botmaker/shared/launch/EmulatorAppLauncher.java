@@ -150,7 +150,8 @@ public final class EmulatorAppLauncher {
         if (missing.isPresent()) {
             return Outcome.failed(missing.get());
         }
-        boolean wasRunning = WaydroidStatus.read().sessionRunning();
+        // A session whose container stopped boots again from nothing: ended here, it gets the boot budget.
+        boolean wasRunning = !WaydroidApps.endStaleSession() && WaydroidStatus.read().sessionRunning();
         report(progress, "Starting " + packageName + " in Waydroid…");
         Diag.log("[Target] emu-app: waydroid app launch " + packageName);
         if (!WaydroidApps.launch(packageName)) {

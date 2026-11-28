@@ -39,6 +39,10 @@ public final class WaydroidChecks {
     /** The one failure of the running check a launch repairs by itself: it starts the session. */
     static final String SESSION_STOPPED = "Waydroid's session is stopped, so there is no Android yet.";
 
+    /** {@link WaydroidStatus#staleSession()}: the session runs, its container does not. */
+    static final String SESSION_STALE = "Waydroid's session runs but its container stopped, so Android can't "
+            + "start until that session ends.";
+
     /** The kernel flag that has to be on for the container's traffic to be routed out of the host. */
     static final Path IP_FORWARD = Path.of("/proc/sys/net/ipv4/ip_forward");
 
@@ -140,6 +144,10 @@ public final class WaydroidChecks {
                     "The waydroid-container service is not running (systemctl says \"" + isActiveOutput.trim()
                             + "\").",
                     "Fix starts the service (it asks for your password), then Waydroid's session.");
+        }
+        if (status != null && status.staleSession()) {
+            return CheckResult.fixable(EmulatorCheck.WAYDROID_RUNNING, SESSION_STALE,
+                    "Fix ends that session and starts Waydroid again, as ▶ Launch game does.");
         }
         // An empty status is `waydroid status` not answering: no reading, not a stopped session.
         if (status != null && !status.fields().isEmpty() && !status.sessionRunning()) {
