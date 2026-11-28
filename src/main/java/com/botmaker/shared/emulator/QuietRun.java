@@ -45,7 +45,8 @@ public final class QuietRun {
     /**
      * {@link #calm}'s commands. The Google app, which shows Gemini, is disabled ({@code pm enable} brings it back): clearing
      * the assistant role alone hands it straight back to that app, its fallback holder. Then no assistant, no assist
-     * gesture, no heads-up.
+     * gesture, no heads-up, and no autofill service (2026-11-28, the user's call): a password manager's own screen
+     * opened over a sign-in field once it was typed in, and it hides from every capture.
      */
     static final List<String> CALM = List.of(
             "pm disable-user --user 0 com.google.android.googlequicksearchbox",
@@ -54,7 +55,8 @@ public final class QuietRun {
             "settings put secure assist_touch_gesture_enabled 0",
             "settings delete secure assistant",
             "settings delete secure voice_interaction_service",
-            "settings put global heads_up_notifications_enabled 0");
+            "settings put global heads_up_notifications_enabled 0",
+            "settings put secure autofill_service null");
 
     /** Turns Do Not Disturb on and answers what it was. */
     public static Was start(AdbDevice device) {

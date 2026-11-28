@@ -16,6 +16,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ### Fixed
 
+- **No autofill service on an emulator BotMaker drives** (2026-11-28, the user's call, `QuietRun.CALM`): a password
+  manager set as Android's autofill (Bitwarden on Waydroid) opened its own screen over a sign-in field once it was
+  typed in, and that screen hides from every capture, so the bot saw nothing. The popups-off change now sets
+  `autofill_service` to none, as it turns the assistant off; Android's *Passwords & autofill* brings one back.
+
 - **A Waydroid session that outlived its container no longer blocks every start** (2026-11-28): with `Session:
   RUNNING` beside `Container: STOPPED`, the container service refused each `session start` ("Already tracking a
   session") and `waydroid_running` still said ok. `WaydroidStatus.staleSession` names that state; the check reports

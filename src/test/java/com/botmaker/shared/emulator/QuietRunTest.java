@@ -20,7 +20,7 @@ class QuietRunTest {
         assertEquals("off", QuietRun.dnd(""), "a setting never read is put back off");
     }
 
-    /** The assistant (Gemini) and heads-up notifications are both shut off, by commands safe to repeat. */
+    /** The assistant (Gemini), heads-up notifications and autofill are shut off, by commands safe to repeat. */
     @Test
     void popupsAreShutOff() {
         assertEquals(List.of(
@@ -30,7 +30,8 @@ class QuietRunTest {
                 "settings put secure assist_touch_gesture_enabled 0",
                 "settings delete secure assistant",
                 "settings delete secure voice_interaction_service",
-                "settings put global heads_up_notifications_enabled 0"), QuietRun.CALM);
+                "settings put global heads_up_notifications_enabled 0",
+                "settings put secure autofill_service null"), QuietRun.CALM);
     }
 
     /** Only the permissions not granted yet are granted, each once (Android 13's dumpsys package). */
