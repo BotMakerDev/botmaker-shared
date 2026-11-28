@@ -14,6 +14,14 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+### Added
+
+- **A run says what it waits on its user for** (2026-11-28, the user's call): `TelemetryEvent.Waiting(words)`, frame
+  type 9, carries the bot's words ("Approve the sign-in on your phone: 64"); blank once it waits no more.
+  `TelemetryFrame.waiting` reads one alone. `platform.DesktopNotice` shows such words as one desktop notification,
+  replaced by the next and taken back on blank: `notify-send` and D-Bus on Linux, `osascript` on macOS, a tray balloon
+  on Windows; nothing on a host with no desktop.
+
 ### Fixed
 
 - **No autofill service on an emulator BotMaker drives** (2026-11-28, the user's call, `QuietRun.CALM`): a password

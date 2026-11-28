@@ -14,7 +14,8 @@ package com.botmaker.shared.ipc;
  */
 public sealed interface TelemetryEvent
         permits TelemetryEvent.Match, TelemetryEvent.Click, TelemetryEvent.Region, TelemetryEvent.Swipe,
-                TelemetryEvent.Log, TelemetryEvent.Ask, TelemetryEvent.Answer, TelemetryEvent.Step {
+                TelemetryEvent.Log, TelemetryEvent.Ask, TelemetryEvent.Answer, TelemetryEvent.Step,
+                TelemetryEvent.Waiting {
 
     /** What an event that acts on no surface answers for {@link #target()}: the whole screen. */
     Target NO_SURFACE = new Target(null, 0, 0, 0, 0);
@@ -216,6 +217,40 @@ public sealed interface TelemetryEvent
         @Override
         public Target target() {
             return NO_SURFACE;
+        }
+    }
+
+    /**
+     * The run waits on its user for what {@code words} say, the bot's own words ("Approve the sign-in on your phone:
+     * 64"); blank once it waits no more (2026-11-28). The host shows them where the user looks (a notification, the
+     * run's row, a phone) and asks nothing: the run goes on by itself once the user did it. Each new words replace the
+     * last.
+     *
+     * <p>Acts on no surface, so {@link #target()} is the whole screen.
+     */
+    record Waiting(String words) implements TelemetryEvent {
+
+        /** The longest words a wait carries; longer ones (a screen's text read whole) are cut, never dropped. */
+        public static final int MAX_WORDS = 500;
+
+        public Waiting {
+            words = words == null ? "" : words.strip();
+            if (words.length() > MAX_WORDS) words = words.substring(0, MAX_WORDS) + "…";
+        }
+
+        /** Whether the run waits on its user no more. */
+        public boolean isOver() {
+            return words.isEmpty();
+        }
+
+        @Override
+        public Target target() {
+            return NO_SURFACE;
+        }
+
+        @Override
+        public int line() {
+            return -1;
         }
     }
 

@@ -19,7 +19,7 @@ import java.util.Optional;
  * <pre>
  *   int32  payloadLength (big-endian, via DataOutputStream)
  *   byte   protocolVersion
- *   byte   typeTag  (1=Match, 2=Click, 3=Region, 4=Swipe, 5=Log, 6=Ask, 7=Answer, 8=Step)
+ *   byte   typeTag  (1=Match, 2=Click, 3=Region, 4=Swipe, 5=Log, 6=Ask, 7=Answer, 8=Step, 9=Waiting)
  *   ...    type-specific fields, encoded field-by-field
  * </pre>
  *
@@ -57,6 +57,8 @@ public final class TelemetryFrame {
     private static final int TYPE_ANSWER = 7;
     /** Where the bot is in its program ({@link TelemetryEvent.Step}), added the same way (2026-10-05). */
     private static final int TYPE_STEP = 8;
+    /** The run waits on its user ({@link TelemetryEvent.Waiting}), added the same way (2026-11-28). */
+    private static final int TYPE_WAITING = 9;
 
     private TelemetryFrame() {}
 
@@ -131,6 +133,10 @@ public final class TelemetryFrame {
                 p.writeUTF(s.activity());
                 p.writeUTF(s.action());
                 p.writeInt(s.line());
+            }
+            case TelemetryEvent.Waiting w -> {
+                p.writeByte(TYPE_WAITING);
+                p.writeUTF(w.words());
             }
         }
         writePayload(out, buffer.toByteArray());
@@ -228,6 +234,22 @@ public final class TelemetryFrame {
     }
 
     /**
+     * What the run waits on its user for, as {@code frame} carries it, or empty when it carries something else or
+     * cannot be read: a host reads this one kind as it does {@link #ask}.
+     */
+    public static Optional<TelemetryEvent.Waiting> waiting(byte[] frame) {
+        if (frame == null || frame.length <= 5 || (frame[4] & 0xFF) != PROTOCOL_VERSION
+                || (frame[5] & 0xFF) != TYPE_WAITING) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of((TelemetryEvent.Waiting) decode(frame));
+        } catch (FrameFormatException unreadable) {
+            return Optional.empty();
+        }
+    }
+
+    /**
      * Decodes one whole frame, as {@link #readFrame} returned it. Every failure is a {@link FrameFormatException}:
      * the bytes are all here, so nothing about the stream they came from is in doubt.
      */
@@ -273,6 +295,7 @@ public final class TelemetryFrame {
                 }
                 case TYPE_ANSWER -> new TelemetryEvent.Answer(p.readLong(), readNullableString(p));
                 case TYPE_STEP -> new TelemetryEvent.Step(p.readUTF(), p.readUTF(), p.readInt());
+                case TYPE_WAITING -> new TelemetryEvent.Waiting(p.readUTF());
                 default -> throw new IOException("Unknown telemetry type tag: " + type);
             };
         } catch (IOException decodeError) {

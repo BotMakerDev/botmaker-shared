@@ -129,6 +129,19 @@ class TelemetryFrameTest {
         assertFalse(TelemetryFrame.isLog(frameOf(entered)));
     }
 
+    /** What a run waits on its user for round-trips, is read alone by a host, and blank says the wait is over. */
+    @Test
+    void aWaitRoundTripsAndIsReadAlone() throws Exception {
+        TelemetryEvent.Waiting waiting = new TelemetryEvent.Waiting(" Approve the sign-in on your phone: 64 ");
+        assertEquals("Approve the sign-in on your phone: 64", waiting.words());
+        assertEquals(waiting, roundTrip(waiting));
+        assertEquals(Optional.of(waiting), TelemetryFrame.waiting(frameOf(waiting)));
+        assertEquals(Optional.empty(), TelemetryFrame.ask(frameOf(waiting)));
+        assertEquals(Optional.empty(), TelemetryFrame.waiting(frameOf(new TelemetryEvent.Step("a", "b", 1))));
+        assertTrue(new TelemetryEvent.Waiting(null).isOver());
+        assertEquals(TelemetryEvent.NO_SURFACE, waiting.target());
+    }
+
     private static byte[] frameOf(TelemetryEvent event) throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         TelemetryFrame.write(new DataOutputStream(bos), event);
