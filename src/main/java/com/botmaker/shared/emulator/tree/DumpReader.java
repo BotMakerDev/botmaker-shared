@@ -14,6 +14,13 @@ final class DumpReader implements TreeReader {
 
     private static final String END = "</hierarchy>";
 
+    /**
+     * Dumped to a file and read back: {@code /dev/tty} is no device in a shell without a terminal (Waydroid over adb,
+     * 2026-11-28: ENXIO), and the dump then wrote nothing.
+     */
+    static final String COMMAND = "uiautomator dump /data/local/tmp/botmaker-tree.xml >/dev/null"
+            + " && cat /data/local/tmp/botmaker-tree.xml";
+
     private final TreeDevice device;
 
     DumpReader(TreeDevice device) {
@@ -23,8 +30,7 @@ final class DumpReader implements TreeReader {
     @Override
     public Optional<UiTree> read() {
         try {
-            String out = device.shell("uiautomator dump /dev/tty");
-            // The XML is followed by "UI hierchary dumped to: /dev/tty" (Android's spelling).
+            String out = device.shell(COMMAND);
             int end = out.lastIndexOf(END);
             if (end < 0) return Optional.empty();
             return Optional.of(UiTree.parse(out.substring(0, end + END.length())));

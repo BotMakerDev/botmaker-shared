@@ -30,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -352,6 +353,7 @@ class TreeReadersTest {
     void dumpStripsItsStatusLine() {
         FakeDevice device = new FakeDevice();
         assertEquals("from dump", text(new DumpReader(device).read()));
-        assertEquals(List.of("uiautomator dump /dev/tty"), device.commands);
+        assertEquals(List.of(DumpReader.COMMAND), device.commands);
+        assertFalse(DumpReader.COMMAND.contains("/dev/tty"), "no terminal over adb: ENXIO");
     }
 }

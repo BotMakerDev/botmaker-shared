@@ -12,6 +12,14 @@ whoever is debugging a capture, a launch or an OCR result, not for a bot author.
 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
+## [Unreleased]
+
+### Fixed
+
+- **The tree read by `uiautomator dump` works over adb** (2026-11-28): `DumpReader` dumped to `/dev/tty`, which a
+  shell without a terminal lacks (Waydroid: ENXIO), so once `u2.jar` gave up no tree was read again; it dumps to
+  `/data/local/tmp/botmaker-tree.xml` and reads that back.
+
 ## [0.11.0] — 2026-11-27
 
 ### Changed
