@@ -109,6 +109,14 @@ public final class TelemetryClient implements AutoCloseable {
      * @param line    the bot's own line that asked, or {@code -1}
      */
     public CompletableFuture<String> ask(String kind, String prompt, List<String> choices, int line) {
+        return ask(kind, prompt, choices, line, "");
+    }
+
+    /**
+     * {@link #ask(String, String, List, int)} for {@code plugin}, whose last status is the card the host shows with
+     * the question; empty for a question of no plugin.
+     */
+    public CompletableFuture<String> ask(String kind, String prompt, List<String> choices, int line, String plugin) {
         CompletableFuture<String> answer = new CompletableFuture<>();
         if (disabled) {
             answer.completeExceptionally(new IOException("telemetry channel is closed"));
@@ -116,7 +124,7 @@ public final class TelemetryClient implements AutoCloseable {
         }
         long id = nextQuestion.getAndIncrement();
         questions.put(id, answer);
-        if (!queue.offer(new TelemetryEvent.Ask(id, kind, prompt, choices, line))) {
+        if (!queue.offer(new TelemetryEvent.Ask(id, kind, prompt, choices, line, plugin))) {
             questions.remove(id);
             answer.completeExceptionally(new IOException("telemetry queue is full"));
         }

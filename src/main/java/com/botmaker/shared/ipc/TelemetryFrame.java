@@ -9,6 +9,8 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -19,7 +21,7 @@ import java.util.Optional;
  * <pre>
  *   int32  payloadLength (big-endian, via DataOutputStream)
  *   byte   protocolVersion
- *   byte   typeTag  (1=Match, 2=Click, 3=Region, 4=Swipe, 5=Log, 6=Ask, 7=Answer, 8=Step, 9=Waiting)
+ *   byte   typeTag  (1=Match, 2=Click, 3=Region, 4=Swipe, 5=Log, 6=Ask, 7=Answer, 8=Step, 10=Status)
  *   ...    type-specific fields, encoded field-by-field
  * </pre>
  *
@@ -31,8 +33,12 @@ public final class TelemetryFrame {
     /** Bumped when the on-wire encoding changes incompatibly. v2 added a trailing {@code line} per event. */
     public static final int PROTOCOL_VERSION = 2;
 
-    /** Guards a decoder against absurd length prefixes (a stray/misaligned stream). */
-    static final int MAX_FRAME_BYTES = 1 << 20;
+    /**
+     * Guards a decoder against absurd length prefixes (a stray/misaligned stream). 4 MiB since 2026-11-29: a
+     * {@link TelemetryEvent.Status} carries up to six pictures of 512 KiB. Only a host reads a status frame, and it
+     * reads its own run agent's, so no older reader meets one this big.
+     */
+    static final int MAX_FRAME_BYTES = 4 << 20;
 
     private static final int TYPE_MATCH = 1;
     private static final int TYPE_CLICK = 2;
@@ -57,8 +63,12 @@ public final class TelemetryFrame {
     private static final int TYPE_ANSWER = 7;
     /** Where the bot is in its program ({@link TelemetryEvent.Step}), added the same way (2026-10-05). */
     private static final int TYPE_STEP = 8;
-    /** The run waits on its user ({@link TelemetryEvent.Waiting}), added the same way (2026-11-28). */
-    private static final int TYPE_WAITING = 9;
+    /*
+     * 9 was the run's wait in words (2026-11-28), never released and replaced by TYPE_STATUS: a reader skips it as an
+     * unknown tag. Not to be reused.
+     */
+    /** How one plugin's run is going ({@link TelemetryEvent.Status}), added the same way (2026-11-29). */
+    private static final int TYPE_STATUS = 10;
 
     private TelemetryFrame() {}
 
@@ -122,6 +132,8 @@ public final class TelemetryFrame {
                 p.writeInt(a.choices().size());
                 for (String choice : a.choices()) p.writeUTF(choice);
                 p.writeInt(a.line());
+                // Last, so a reader that predates it reads the rest and leaves it.
+                p.writeUTF(a.plugin());
             }
             case TelemetryEvent.Answer a -> {
                 p.writeByte(TYPE_ANSWER);
@@ -134,9 +146,24 @@ public final class TelemetryFrame {
                 p.writeUTF(s.action());
                 p.writeInt(s.line());
             }
-            case TelemetryEvent.Waiting w -> {
-                p.writeByte(TYPE_WAITING);
-                p.writeUTF(w.words());
+            case TelemetryEvent.Status s -> {
+                p.writeByte(TYPE_STATUS);
+                p.writeUTF(s.plugin());
+                p.writeUTF(s.headline());
+                p.writeInt(s.done());
+                p.writeInt(s.total());
+                p.writeInt(s.facts().size());
+                for (TelemetryEvent.Status.Fact fact : s.facts()) {
+                    p.writeUTF(fact.name());
+                    p.writeUTF(fact.value());
+                }
+                p.writeInt(s.pictures().size());
+                for (TelemetryEvent.Status.Picture picture : s.pictures()) {
+                    p.writeInt(picture.bytes().length);
+                    p.write(picture.bytes());
+                    p.writeUTF(picture.caption());
+                }
+                p.writeBoolean(s.waits());
             }
         }
         writePayload(out, buffer.toByteArray());
@@ -234,16 +261,16 @@ public final class TelemetryFrame {
     }
 
     /**
-     * What the run waits on its user for, as {@code frame} carries it, or empty when it carries something else or
-     * cannot be read: a host reads this one kind as it does {@link #ask}.
+     * How a plugin's run is going, as {@code frame} carries it, or empty when it carries something else or cannot be
+     * read: a host reads this one kind as it does {@link #ask}.
      */
-    public static Optional<TelemetryEvent.Waiting> waiting(byte[] frame) {
+    public static Optional<TelemetryEvent.Status> status(byte[] frame) {
         if (frame == null || frame.length <= 5 || (frame[4] & 0xFF) != PROTOCOL_VERSION
-                || (frame[5] & 0xFF) != TYPE_WAITING) {
+                || (frame[5] & 0xFF) != TYPE_STATUS) {
             return Optional.empty();
         }
         try {
-            return Optional.of((TelemetryEvent.Waiting) decode(frame));
+            return Optional.of((TelemetryEvent.Status) decode(frame));
         } catch (FrameFormatException unreadable) {
             return Optional.empty();
         }
@@ -289,18 +316,50 @@ public final class TelemetryFrame {
                     String prompt = p.readUTF();
                     int count = p.readInt();
                     if (count < 0 || count > MAX_FRAME_BYTES) throw new IOException("Bad choice count: " + count);
-                    java.util.List<String> choices = new java.util.ArrayList<>(count);
+                    List<String> choices = new ArrayList<>(count);
                     for (int i = 0; i < count; i++) choices.add(p.readUTF());
-                    yield new TelemetryEvent.Ask(id, kind, prompt, choices, p.readInt());
+                    int line = p.readInt();
+                    // An older writer's ask ends at its line: no card.
+                    String plugin = p.available() > 0 ? p.readUTF() : "";
+                    yield new TelemetryEvent.Ask(id, kind, prompt, choices, line, plugin);
                 }
                 case TYPE_ANSWER -> new TelemetryEvent.Answer(p.readLong(), readNullableString(p));
                 case TYPE_STEP -> new TelemetryEvent.Step(p.readUTF(), p.readUTF(), p.readInt());
-                case TYPE_WAITING -> new TelemetryEvent.Waiting(p.readUTF());
+                case TYPE_STATUS -> readStatus(p);
                 default -> throw new IOException("Unknown telemetry type tag: " + type);
             };
         } catch (IOException decodeError) {
             throw new FrameFormatException(decodeError.getMessage());
         }
+    }
+
+    /** A status, its counts checked against the caps before anything is allocated for them. */
+    private static TelemetryEvent.Status readStatus(DataInputStream p) throws IOException {
+        String plugin = p.readUTF();
+        String headline = p.readUTF();
+        int done = p.readInt();
+        int total = p.readInt();
+        int factCount = p.readInt();
+        if (factCount < 0 || factCount > TelemetryEvent.Status.MAX_FACTS) {
+            throw new IOException("Bad fact count: " + factCount);
+        }
+        List<TelemetryEvent.Status.Fact> facts = new ArrayList<>(factCount);
+        for (int i = 0; i < factCount; i++) facts.add(new TelemetryEvent.Status.Fact(p.readUTF(), p.readUTF()));
+        int pictureCount = p.readInt();
+        if (pictureCount < 0 || pictureCount > TelemetryEvent.Status.MAX_PICTURES) {
+            throw new IOException("Bad picture count: " + pictureCount);
+        }
+        List<TelemetryEvent.Status.Picture> pictures = new ArrayList<>(pictureCount);
+        for (int i = 0; i < pictureCount; i++) {
+            int size = p.readInt();
+            if (size < 0 || size > TelemetryEvent.Status.MAX_PICTURE_BYTES) {
+                throw new IOException("Bad picture size: " + size);
+            }
+            byte[] bytes = new byte[size];
+            p.readFully(bytes);
+            pictures.add(new TelemetryEvent.Status.Picture(bytes, p.readUTF()));
+        }
+        return new TelemetryEvent.Status(plugin, headline, done, total, facts, pictures, p.readBoolean());
     }
 
     private static void writeTarget(DataOutputStream p, TelemetryEvent.Target t) throws IOException {

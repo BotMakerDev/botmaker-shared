@@ -16,11 +16,14 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ### Added
 
-- **A run says what it waits on its user for** (2026-11-28, the user's call): `TelemetryEvent.Waiting(words)`, frame
-  type 9, carries the bot's words ("Approve the sign-in on your phone: 64"); blank once it waits no more.
-  `TelemetryFrame.waiting` reads one alone. `platform.DesktopNotice` shows such words as one desktop notification,
-  replaced by the next and taken back on blank: `notify-send` and D-Bus on Linux, `osascript` on macOS, a tray balloon
-  on Windows; nothing on a host with no desktop.
+- **A run tells each plugin's status** (2026-11-29, spec `2026-11-29-run-waits-on-you-design.md`, replacing the
+  unreleased `Waiting` frame of 2026-11-28): `TelemetryEvent.Status(plugin, headline, done, total, facts, pictures,
+  waits)`, frame type 10 (9 retired), capped as the contract's `RunStatus` caps it and again on read;
+  `TelemetryFrame.status` reads one alone; a frame may be 4 MB, room for six 512 KB pictures. An `Ask` names the
+  plugin whose status is its card, a trailing field an older reader leaves out (`TelemetryClient.ask(…, plugin)`).
+  `platform.DesktopNotice` keeps one desktop notification per key (a run), replaced by the next and taken back on blank
+  or `close(key)`, a picture as its icon where the desktop shows one (`notify-send --icon` on Linux): `notify-send` and
+  D-Bus on Linux, `osascript` on macOS, a tray balloon on Windows; nothing on a host with no desktop.
 
 ### Fixed
 

@@ -10,6 +10,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -129,17 +132,72 @@ class TelemetryFrameTest {
         assertFalse(TelemetryFrame.isLog(frameOf(entered)));
     }
 
-    /** What a run waits on its user for round-trips, is read alone by a host, and blank says the wait is over. */
+    private static byte[] png(int size) {
+        byte[] bytes = new byte[size];
+        bytes[0] = (byte) 0x89;
+        bytes[1] = 'P';
+        bytes[2] = 'N';
+        bytes[3] = 'G';
+        return bytes;
+    }
+
+    /** A plugin's status round-trips with its pictures, is read alone by a host, and an empty headline is none. */
     @Test
-    void aWaitRoundTripsAndIsReadAlone() throws Exception {
-        TelemetryEvent.Waiting waiting = new TelemetryEvent.Waiting(" Approve the sign-in on your phone: 64 ");
-        assertEquals("Approve the sign-in on your phone: 64", waiting.words());
-        assertEquals(waiting, roundTrip(waiting));
-        assertEquals(Optional.of(waiting), TelemetryFrame.waiting(frameOf(waiting)));
-        assertEquals(Optional.empty(), TelemetryFrame.ask(frameOf(waiting)));
-        assertEquals(Optional.empty(), TelemetryFrame.waiting(frameOf(new TelemetryEvent.Step("a", "b", 1))));
-        assertTrue(new TelemetryEvent.Waiting(null).isOver());
-        assertEquals(TelemetryEvent.NO_SURFACE, waiting.target());
+    void aStatusRoundTripsAndIsReadAlone() throws Exception {
+        TelemetryEvent.Status status = new TelemetryEvent.Status("com.github.BotMakerDev:botmaker-sdk",
+                " Approve the sign-in on your phone ", 3, 7,
+                List.of(new TelemetryEvent.Status.Fact("Account", "gerard")),
+                List.of(new TelemetryEvent.Status.Picture(png(TelemetryEvent.Status.MAX_PICTURE_BYTES), "The number")),
+                true);
+        assertEquals("Approve the sign-in on your phone", status.headline());
+        assertEquals(status, roundTrip(status));
+        assertEquals(Optional.of(status), TelemetryFrame.status(frameOf(status)));
+        assertEquals(Optional.empty(), TelemetryFrame.ask(frameOf(status)));
+        assertEquals(Optional.empty(), TelemetryFrame.status(frameOf(new TelemetryEvent.Step("a", "b", 1))));
+        assertEquals("Approve the sign-in on your phone · Account: gerard", status.words());
+
+        TelemetryEvent.Status none = TelemetryEvent.Status.none("p");
+        assertTrue(none.isNone());
+        assertFalse(new TelemetryEvent.Status("p", " ", 1, 2, null, null, true).waits(), "no headline waits on none");
+        assertEquals(none, roundTrip(none));
+    }
+
+    /** Caps hold whoever wrote the status: a 7th fact or picture and one over 512 KB are dropped, text is cut. */
+    @Test
+    void aStatusIsCappedAsTheContractCapsIt() throws Exception {
+        List<TelemetryEvent.Status.Fact> facts = new ArrayList<>();
+        List<TelemetryEvent.Status.Picture> pictures = new ArrayList<>();
+        pictures.add(new TelemetryEvent.Status.Picture(png(TelemetryEvent.Status.MAX_PICTURE_BYTES + 1), "big"));
+        for (int i = 0; i < 9; i++) {
+            facts.add(new TelemetryEvent.Status.Fact("f" + i, "v".repeat(300)));
+            pictures.add(new TelemetryEvent.Status.Picture(png(16), "c" + i));
+        }
+        TelemetryEvent.Status status = new TelemetryEvent.Status("p", "x".repeat(2000), 9, 4, facts, pictures, false);
+        assertEquals(TelemetryEvent.Status.MAX_HEADLINE, status.headline().length());
+        assertEquals(4, status.done(), "done kept within the total");
+        assertEquals(TelemetryEvent.Status.MAX_FACTS, status.facts().size());
+        assertEquals(TelemetryEvent.Status.MAX_FACT_VALUE, status.facts().getFirst().value().length());
+        assertEquals(TelemetryEvent.Status.MAX_PICTURES, status.pictures().size());
+        assertEquals("c0", status.pictures().getFirst().caption(), "the picture over the cap is dropped");
+        assertEquals(status, roundTrip(status));
+    }
+
+    /** An ask names the plugin whose card it carries, last; an older writer's ask, which ends at its line, has none. */
+    @Test
+    void anAskNamesItsCardsPluginAndAnOlderAskReadsWithNone() throws Exception {
+        TelemetryEvent.Ask carded = new TelemetryEvent.Ask(4, "choice", "Pick", List.of("1", "2"), 9, "g:a");
+        assertEquals(carded, roundTrip(carded));
+        assertEquals("", new TelemetryEvent.Ask(4, "text", "Name?", List.of(), -1).plugin());
+
+        byte[] frame = frameOf(new TelemetryEvent.Ask(5, "text", "Name?", List.of(), 3, ""));
+        // Without its last field (an empty UTF is two bytes), as a writer before 2026-11-29 framed it.
+        byte[] older = Arrays.copyOf(frame, frame.length - 2);
+        int length = older.length - 4;
+        older[0] = (byte) (length >>> 24);
+        older[1] = (byte) (length >>> 16);
+        older[2] = (byte) (length >>> 8);
+        older[3] = (byte) length;
+        assertEquals(Optional.of(new TelemetryEvent.Ask(5, "text", "Name?", List.of(), 3)), TelemetryFrame.ask(older));
     }
 
     private static byte[] frameOf(TelemetryEvent event) throws Exception {

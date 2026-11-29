@@ -6,8 +6,10 @@ package com.botmaker.shared.platform;
 import com.botmaker.shared.Spawn;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
@@ -15,10 +17,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * One desktop notification that a host shows, replaces and takes back: what a run waits on its user for ("Approve the
- * sign-in on your phone: 64", 2026-11-28). Linux asks {@code notify-send}, which replaces the last and is closed over
- * D-Bus; macOS {@code osascript}; Windows a tray balloon through PowerShell. Neither of those two can take one back, so
- * there the next words simply follow. Each is run on a thread of its own, never the caller's, and a host with no
+ * Desktop notifications that a host shows, replaces and takes back, one per key: what each run waits on its user for
+ * ("Approve the sign-in on your phone: 64", 2026-11-28; one per run since 2026-11-29). Linux asks {@code notify-send},
+ * which replaces a key's last and is closed over D-Bus; macOS {@code osascript}; Windows a tray balloon through
+ * PowerShell. Neither of those two can take one back, so there the next words simply follow. Each is run on a thread of its own, never the caller's, and a host with no
  * desktop (no session bus, no display, {@code CI} or {@link #OFF} set) shows nothing.
  */
 public final class DesktopNotice {
@@ -43,8 +45,8 @@ public final class DesktopNotice {
         thread.setDaemon(true);
         return thread;
     });
-    /** The id of the notice shown last, on Linux; empty for none, or where a notice has no id. */
-    private OptionalInt shown = OptionalInt.empty();
+    /** The id of the notice each key shows, on Linux; touched only on {@link #worker}. */
+    private final Map<String, OptionalInt> shown = new HashMap<>();
 
     private DesktopNotice(Os os, boolean hasDesktop) {
         this.os = os;
@@ -67,29 +69,39 @@ public final class DesktopNotice {
         };
     }
 
-    /** Shows {@code words} in place of the notice shown last; blank takes it back. */
-    public void show(String words) {
-        if (!hasDesktop) return;
+    /**
+     * Shows {@code words} as {@code key}'s notice, in place of the one it showed last; blank takes it back. Each key
+     * (a run's id) keeps a notice of its own, so two runs never replace each other's (2026-11-29). {@code icon} is a
+     * picture file shown beside the words where the desktop can (Linux), or null.
+     */
+    public void show(String key, String words, Path icon) {
+        if (!hasDesktop || key == null) return;
         String said = words == null ? "" : words.strip();
         worker.execute(() -> {
-            if (said.isEmpty()) close();
-            else open(said);
+            if (said.isEmpty()) takeBack(key);
+            else open(key, said, icon);
         });
     }
 
-    private void open(String words) {
+    /** Takes back {@code key}'s notice, if it shows one. */
+    public void close(String key) {
+        show(key, "", null);
+    }
+
+    private void open(String key, String words, Path icon) {
         try {
-            Spawn.Completed done = Spawn.run(WAIT, showCommand(os, words, shown));
-            if (os == Os.LINUX && done.ok()) shown = id(done.output());
+            Spawn.Completed done = Spawn.run(WAIT, showCommand(os, words, shown.getOrDefault(key,
+                    OptionalInt.empty()), icon));
+            if (os == Os.LINUX && done.ok()) shown.put(key, id(done.output()));
         } catch (IOException | InterruptedException | RuntimeException unshown) {
             // A desktop that shows no notice loses nothing else: the run's row and the trace still say it.
             if (unshown instanceof InterruptedException) Thread.currentThread().interrupt();
         }
     }
 
-    private void close() {
-        OptionalInt last = shown;
-        shown = OptionalInt.empty();
+    private void takeBack(String key) {
+        OptionalInt last = shown.remove(key);
+        if (last == null) return;
         List<String> command = closeCommand(os, last);
         if (command.isEmpty()) return;
         try {
@@ -99,13 +111,17 @@ public final class DesktopNotice {
         }
     }
 
-    /** The command that shows {@code words} on {@code os}, replacing the notice {@code replaces} where it can. */
-    static List<String> showCommand(Os os, String words, OptionalInt replaces) {
+    /**
+     * The command that shows {@code words} on {@code os}, replacing the notice {@code replaces} where it can, with
+     * {@code icon} (a picture file, or null) where the desktop shows one.
+     */
+    static List<String> showCommand(Os os, String words, OptionalInt replaces, Path icon) {
         return switch (os) {
             case LINUX -> {
                 List<String> command = new ArrayList<>(List.of("notify-send", "--app-name=" + TITLE,
                         "--urgency=critical", "--print-id"));
                 replaces.ifPresent(id -> command.add("--replace-id=" + id));
+                if (icon != null) command.add("--icon=" + icon.toAbsolutePath());
                 // Words that start with a dash are no option; the body is markup, so its own <, > and & are escaped.
                 command.add("--");
                 command.add(TITLE);

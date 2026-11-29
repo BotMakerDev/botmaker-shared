@@ -3,6 +3,10 @@
 
 package com.botmaker.shared.ipc;
 
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+
 /**
  * A single geometry-only telemetry frame sent from a running bot to the Studio's window-preview panel.
  * Deliberately carries <em>no image bytes</em> — the Studio captures the window frame itself; these events
@@ -15,7 +19,7 @@ package com.botmaker.shared.ipc;
 public sealed interface TelemetryEvent
         permits TelemetryEvent.Match, TelemetryEvent.Click, TelemetryEvent.Region, TelemetryEvent.Swipe,
                 TelemetryEvent.Log, TelemetryEvent.Ask, TelemetryEvent.Answer, TelemetryEvent.Step,
-                TelemetryEvent.Waiting {
+                TelemetryEvent.Status {
 
     /** What an event that acts on no surface answers for {@link #target()}: the whole screen. */
     Target NO_SURFACE = new Target(null, 0, 0, 0, 0);
@@ -126,14 +130,24 @@ public sealed interface TelemetryEvent
      * <p>Replaces the {@code BM-INPUT} marker a bot printed on stdout before blocking on stdin (2026-10-01): the
      * host had to scan every line of a run's output for it, could not be told what was asked, and answered on a
      * pipe a terminal run does not have.
+     *
+     * <p>{@code plugin} is the coordinate of the plugin whose status card the ask carries (2026-11-29): the card is that
+     * plugin's {@link Status}, sent just before; empty for an ask with no card. It is the frame's last field, so a
+     * reader that predates it reads the rest and leaves it.
      */
-    record Ask(long id, String kind, String prompt, java.util.List<String> choices, int line)
+    record Ask(long id, String kind, String prompt, List<String> choices, int line, String plugin)
             implements TelemetryEvent {
 
         public Ask {
             kind = kind == null ? "" : kind;
             prompt = prompt == null ? "" : prompt;
-            choices = choices == null ? java.util.List.of() : java.util.List.copyOf(choices);
+            choices = choices == null ? List.of() : List.copyOf(choices);
+            plugin = plugin == null ? "" : plugin;
+        }
+
+        /** An ask with no card. */
+        public Ask(long id, String kind, String prompt, List<String> choices, int line) {
+            this(id, kind, prompt, choices, line, "");
         }
 
         @Override
@@ -221,26 +235,69 @@ public sealed interface TelemetryEvent
     }
 
     /**
-     * The run waits on its user for what {@code words} say, the bot's own words ("Approve the sign-in on your phone:
-     * 64"); blank once it waits no more (2026-11-28). The host shows them where the user looks (a notification, the
-     * run's row, a phone) and asks nothing: the run goes on by itself once the user did it. Each new words replace the
-     * last.
+     * How one plugin's run is going (2026-11-29, replacing the {@code Waiting} words of 2026-11-28): the contract's
+     * {@code RunStatus} as data, stamped with the {@code plugin}'s coordinate, so two plugins of one run keep a status
+     * each. A headline, a progress ({@code done} of {@code total}, none when the total is zero), facts in order, stills
+     * (PNG or JPEG bytes) and whether the run {@code waits} on its user. An empty headline is no status: the plugin's last
+     * is taken back. The host shows it where the user looks (the Runs window, a notification, a phone) and asks nothing.
      *
-     * <p>Acts on no surface, so {@link #target()} is the whole screen.
+     * <p>Capped again here as the contract caps it, so a frame from any writer stays small: a long text is cut, a fact
+     * or picture past the sixth, or a picture over {@link #MAX_PICTURE_BYTES}, is dropped. Acts on no surface.
      */
-    record Waiting(String words) implements TelemetryEvent {
+    record Status(String plugin, String headline, int done, int total, List<Fact> facts, List<Picture> pictures,
+                  boolean waits) implements TelemetryEvent {
 
-        /** The longest words a wait carries; longer ones (a screen's text read whole) are cut, never dropped. */
-        public static final int MAX_WORDS = 500;
+        /** The most characters a headline keeps. */
+        public static final int MAX_HEADLINE = 500;
+        /** The most facts a status keeps. */
+        public static final int MAX_FACTS = 6;
+        /** The most characters a fact's name keeps. */
+        public static final int MAX_FACT_NAME = 40;
+        /** The most characters a fact's value keeps. */
+        public static final int MAX_FACT_VALUE = 200;
+        /** The most pictures a status keeps. */
+        public static final int MAX_PICTURES = 6;
+        /** The most bytes one picture may have; a bigger one is dropped. */
+        public static final int MAX_PICTURE_BYTES = 512 * 1024;
+        /** The most characters a picture's caption keeps. */
+        public static final int MAX_CAPTION = 200;
 
-        public Waiting {
-            words = words == null ? "" : words.strip();
-            if (words.length() > MAX_WORDS) words = words.substring(0, MAX_WORDS) + "…";
+        public Status {
+            plugin = plugin == null ? "" : plugin;
+            headline = cut(headline, MAX_HEADLINE);
+            if (total <= 0 || headline.isEmpty()) {
+                done = 0;
+                total = 0;
+            } else {
+                done = Math.clamp(done, 0, total);
+            }
+            facts = headline.isEmpty() || facts == null ? List.of()
+                    : facts.stream().filter(Objects::nonNull).filter(fact -> !fact.name().isEmpty()).limit(MAX_FACTS)
+                    .toList();
+            pictures = headline.isEmpty() || pictures == null ? List.of() : pictures.stream().filter(Objects::nonNull)
+                    .filter(picture -> picture.bytes().length > 0 && picture.bytes().length <= MAX_PICTURE_BYTES)
+                    .limit(MAX_PICTURES).toList();
+            waits = waits && !headline.isEmpty();
         }
 
-        /** Whether the run waits on its user no more. */
-        public boolean isOver() {
-            return words.isEmpty();
+        /** No status of {@code plugin}: its last is taken back. */
+        public static Status none(String plugin) {
+            return new Status(plugin, "", 0, 0, List.of(), List.of(), false);
+        }
+
+        /** Whether this takes the plugin's last status back. */
+        public boolean isNone() {
+            return headline.isEmpty();
+        }
+
+        /** The headline, then each fact as {@code name: value}, joined by {@code " · "}; empty for none. */
+        public String words() {
+            StringBuilder line = new StringBuilder(headline);
+            for (Fact fact : facts) {
+                line.append(" · ").append(fact.name());
+                if (!fact.value().isEmpty()) line.append(": ").append(fact.value());
+            }
+            return line.toString();
         }
 
         @Override
@@ -251,6 +308,53 @@ public sealed interface TelemetryEvent
         @Override
         public int line() {
             return -1;
+        }
+
+        /** One fact: a name and what it says, both cut to their caps. */
+        public record Fact(String name, String value) {
+            public Fact {
+                name = cut(name, MAX_FACT_NAME);
+                value = cut(value, MAX_FACT_VALUE);
+            }
+        }
+
+        /** One still: PNG or JPEG bytes, kept as given (a frame's own copy), and a caption cut to its cap. */
+        public record Picture(byte[] bytes, String caption) {
+            public Picture {
+                bytes = bytes == null ? new byte[0] : bytes;
+                caption = cut(caption, MAX_CAPTION);
+            }
+
+            /** Whether the bytes are PNG; otherwise JPEG. */
+            public boolean isPng() {
+                return bytes.length >= 4 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N'
+                        && bytes[3] == 'G';
+            }
+
+            @Override
+            public boolean equals(Object other) {
+                return other instanceof Picture that && Arrays.equals(bytes, that.bytes)
+                        && caption.equals(that.caption);
+            }
+
+            @Override
+            public int hashCode() {
+                return 31 * Arrays.hashCode(bytes) + caption.hashCode();
+            }
+
+            @Override
+            public String toString() {
+                return "Picture[" + bytes.length + " bytes" + (caption.isEmpty() ? "" : ", " + caption) + "]";
+            }
+        }
+
+        /** {@code text} stripped and cut to {@code max} characters, "…" last, never splitting a pair; null is empty. */
+        static String cut(String text, int max) {
+            String stripped = text == null ? "" : text.strip();
+            if (stripped.length() <= max) return stripped;
+            int end = max - 1;
+            if (Character.isHighSurrogate(stripped.charAt(end - 1))) end--;
+            return stripped.substring(0, end).stripTrailing() + "…";
         }
     }
 
