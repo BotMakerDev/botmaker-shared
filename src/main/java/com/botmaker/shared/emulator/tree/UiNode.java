@@ -26,7 +26,8 @@ public record UiNode(String id, String text, String label, String className, Str
 
     public UiNode {
         id = orEmpty(id);
-        text = orEmpty(text);
+        // A password field's text is the secret typed into it: never kept, so never shown (2026-11-29).
+        text = traits != null && traits.contains(Trait.PASSWORD) ? "" : orEmpty(text);
         label = orEmpty(label);
         className = orEmpty(className);
         packageName = orEmpty(packageName);

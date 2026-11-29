@@ -144,4 +144,12 @@ class AdbDeviceTest {
         assertEquals("", AdbDevice.parseForegroundPackage("nothing interesting here"));
         assertEquals("", AdbDevice.parseForegroundPackage(""));
     }
+
+    @Test
+    void clearingAFieldGoesToItsEndThenDeletesPastWhatItHolds() {
+        String command = AdbDevice.clearFieldCommand();
+        assertTrue(command.startsWith("input keyevent 123 67 "), command);
+        assertEquals(AdbDevice.CLEARED_CHARACTERS,
+                List.of(command.split(" ")).stream().filter("67"::equals).count());
+    }
 }

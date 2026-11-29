@@ -14,7 +14,18 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+### Security
+
+- **A screen's tree never states a secret** (2026-11-29): a password field's text is emptied as the tree is read, and
+  on a page that asks for a password (a field marked one, a field whose id names one, or a *Show password* control)
+  every field's text is too. Google's sign-in page stated a typed password as a plain field's text between its
+  password page and the next, and a tool listing the screen showed it to the assistant. A field is still found by
+  its id and label.
+
 ### Added
+
+- **`AdbDevice.clearField`** (2026-11-29): empties the focused field, the caret to its end then a hundred deletes in
+  one `input keyevent`, since Android's shell has no select-all on every version.
 
 - **A run tells each plugin's status** (2026-11-29, spec `2026-11-29-run-waits-on-you-design.md`, replacing the
   unreleased `Waiting` frame of 2026-11-28): `TelemetryEvent.Status(plugin, headline, done, total, facts, pictures,

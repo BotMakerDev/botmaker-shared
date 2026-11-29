@@ -41,7 +41,7 @@ public record UiTree(List<UiNode> roots) {
     }
 
     public UiTree {
-        roots = roots == null ? List.of() : List.copyOf(roots);
+        roots = roots == null ? List.of() : SecretFields.masked(List.copyOf(roots));
     }
 
     /**

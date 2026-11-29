@@ -303,6 +303,26 @@ public final class AdbDevice implements AutoCloseable {
         shell("input keyevent " + keyCode);
     }
 
+    /** Android's {@code KEYCODE_MOVE_END} and {@code KEYCODE_DEL}, which {@link #clearField} sends. */
+    private static final int KEYCODE_MOVE_END = 123;
+    private static final int KEYCODE_DEL = 67;
+
+    /** As many deletes as {@link #clearField} sends: past the longest login or password a field holds. */
+    static final int CLEARED_CHARACTERS = 100;
+
+    /**
+     * Empties the focused field: the caret to its end, then {@link #CLEARED_CHARACTERS} deletes, in one {@code input
+     * keyevent}. Android's shell has no select-all on every version, and a field typed into without it kept what it
+     * held (2026-11-29, an email typed after the last one).
+     */
+    public void clearField() {
+        shell(clearFieldCommand());
+    }
+
+    static String clearFieldCommand() {
+        return "input keyevent " + KEYCODE_MOVE_END + (" " + KEYCODE_DEL).repeat(CLEARED_CHARACTERS);
+    }
+
     /**
      * {@code input text <text>} — types text into the focused field.
      *
