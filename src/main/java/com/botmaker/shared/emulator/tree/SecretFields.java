@@ -10,36 +10,52 @@ import java.util.regex.Pattern;
 /**
  * What a tree never says: the text of a field a secret may be in (2026-11-29). Android's tree states a field's text
  * as typed, and Google's sign-in page, between its password and its next page, stated the typed password as a plain
- * field's: a tool listing the screen showed it to the assistant. So a field marked a password says nothing, and on a
- * page that asks for a password (a field marked one, a field whose id names one, or a "Show password" control) no
- * field says anything either. A field's own text is what was typed into it; its id and label still tell it apart.
+ * field's: a tool listing the screen showed it to the assistant. So a field marked a password says only bullets, one a
+ * character, as Android's own dump does; and on a page that asks for a password (a field marked one, a field whose id
+ * names one, or a "Show password" control) so does every field whose id or label does not say it holds something
+ * plain (an email, a user name, a phone number, an age, a search). A form's rule still counts a password's length.
  */
 final class SecretFields {
 
+    /** What a secret's character is shown as: Android's own bullet. */
+    static final char BULLET = '•';
+
     /** A password named in an id ({@code password}, {@code passwd}, {@code pwd}) or a page's own words. */
     private static final Pattern PASSWORD_WORD = Pattern.compile("pass(word|wd)|\\bpwd\\b|show password");
+    /** What a field's id or label may say it holds, none of it a secret. */
+    private static final Pattern PLAIN_WORD = Pattern.compile(
+            "e-?mail|identifier|user|login|name|phone|age|search|query|address|city|zip");
 
     private SecretFields() {}
 
-    /** {@code roots}, every field's text emptied when the page asks for a password. */
+    /** {@code roots}, every field a secret may be in shown as bullets when the page asks for a password. */
     static List<UiNode> masked(List<UiNode> roots) {
         if (roots.stream().noneMatch(SecretFields::asksPassword)) return roots;
-        return roots.stream().map(SecretFields::blanked).toList();
+        return roots.stream().map(SecretFields::bulleted).toList();
+    }
+
+    /** {@code text} as bullets, one a character. */
+    static String bullets(String text) {
+        return String.valueOf(BULLET).repeat(text.codePointCount(0, text.length()));
     }
 
     private static boolean asksPassword(UiNode node) {
-        if (node.has(Trait.PASSWORD) || saysPassword(node.label()) || saysPassword(node.text())) return true;
-        if (isField(node) && saysPassword(node.id())) return true;
+        if (node.has(Trait.PASSWORD) || says(PASSWORD_WORD, node.label()) || says(PASSWORD_WORD, node.text())) {
+            return true;
+        }
+        if (isField(node) && says(PASSWORD_WORD, node.id())) return true;
         return node.children().stream().anyMatch(SecretFields::asksPassword);
     }
 
-    private static boolean saysPassword(String words) {
-        return PASSWORD_WORD.matcher(words.toLowerCase(Locale.ROOT)).find();
+    private static boolean says(Pattern words, String text) {
+        return words.matcher(text.toLowerCase(Locale.ROOT)).find();
     }
 
-    private static UiNode blanked(UiNode node) {
-        List<UiNode> children = node.children().stream().map(SecretFields::blanked).toList();
-        return new UiNode(node.id(), isField(node) ? "" : node.text(), node.label(), node.className(),
+    private static UiNode bulleted(UiNode node) {
+        List<UiNode> children = node.children().stream().map(SecretFields::bulleted).toList();
+        boolean secret = isField(node) && (says(PASSWORD_WORD, node.id())
+                || !(says(PLAIN_WORD, node.id()) || says(PLAIN_WORD, node.label())));
+        return new UiNode(node.id(), secret ? bullets(node.text()) : node.text(), node.label(), node.className(),
                 node.packageName(), node.bounds(), node.traits(), children);
     }
 

@@ -16,11 +16,12 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ### Security
 
-- **A screen's tree never states a secret** (2026-11-29): a password field's text is emptied as the tree is read, and
-  on a page that asks for a password (a field marked one, a field whose id names one, or a *Show password* control)
-  every field's text is too. Google's sign-in page stated a typed password as a plain field's text between its
-  password page and the next, and a tool listing the screen showed it to the assistant. A field is still found by
-  its id and label.
+- **A screen's tree never states a secret** (2026-11-29): a password field's text is read as bullets, one a
+  character, and on a page that asks for a password (a field marked one, a field whose id names one, or a *Show
+  password* control) so is every field whose id or label does not say it holds something plain (an email, a user
+  name, a phone number, a search). Google's sign-in page stated a typed password as a plain field's text between
+  its password page and the next, and a tool listing the screen showed it to the assistant. A form's rule still
+  counts a password's length, and a field is still found by its id and label.
 
 ### Added
 
