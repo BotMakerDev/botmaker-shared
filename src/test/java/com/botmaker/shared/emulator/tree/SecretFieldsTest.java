@@ -55,6 +55,23 @@ class SecretFieldsTest {
     }
 
     @Test
+    void aPlainWordCountsOnlyWholeAndAPasswordInTheLabelWins() {
+        UiTree tree = page("<node class=\"android.widget.EditText\" resource-id=\"app:id/message\" text=\"hunter2\" "
+                + "bounds=\"[0,0][9,9]\"/><node class=\"android.widget.EditText\" resource-id=\"app:id/emailField\" "
+                + "content-desc=\"Email password\" text=\"hunter2\" bounds=\"[0,9][9,18]\"/>"
+                + "<node class=\"android.widget.EditText\" resource-id=\"app:id/identifierId\" text=\"a@b.c\" "
+                + "bounds=\"[0,18][9,27]\" password=\"false\"/><node class=\"android.widget.CheckBox\" "
+                + "text=\"Show password\" bounds=\"[0,27][9,36]\"/>");
+        assertEquals(SEVEN_BULLETS, idText(tree, "message"), "\"age\" inside \"message\" is no word of it");
+        assertEquals(SEVEN_BULLETS, idText(tree, "emailField"), "a password named in the label wins");
+        assertEquals("a@b.c", idText(tree, "identifierId"), "Google's email field, by its camel-case id");
+    }
+
+    private static String idText(UiTree tree, String shortId) {
+        return tree.all().stream().filter(n -> n.shortId().equals(shortId)).findFirst().orElseThrow().text();
+    }
+
+    @Test
     void aPageAskingNoPasswordKeepsItsFieldsText() {
         UiTree tree = page("<node class=\"android.widget.EditText\" text=\"Search settings\" bounds=\"[0,0][9,9]\"/>");
         assertEquals("Search settings", textOf(tree, "android.widget.EditText"));
