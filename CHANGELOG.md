@@ -19,6 +19,8 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 - **An emulator command that never answers no longer holds a run for good** (2026-11-30): a held-shell command
   unanswered after 30 s cuts the connection, as a frame grab does after 20 s, so the run fails the step and recovers.
   A Waydroid whose system server was restarting had left `input keyevent` waiting forever.
+- **A shell command's failure names only its first two words** (2026-11-30, `input text`): the message quoted the
+  whole command, and so what was typed; and `text` no longer records a second device step that named its text.
 - **Clearing a field is Ctrl+A and one delete on Android 13 or newer** (2026-11-30), not the caret to its end and a
   hundred deletes, which older Android keeps.
 

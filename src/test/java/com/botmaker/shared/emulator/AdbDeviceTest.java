@@ -154,6 +154,12 @@ class AdbDeviceTest {
     }
 
     @Test
+    void aTimedOutCommandIsNamedWithoutWhatItTypes() {
+        assertEquals("input text", AdbDevice.commandName("input text 'hunter2'"));
+        assertEquals("true", AdbDevice.commandName("true"));
+    }
+
+    @Test
     void clearingAFieldFromAndroid13SelectsAllThenDeletesOnce() {
         assertEquals("input keycombination 113 29 && input keyevent 67",
                 AdbDevice.clearFieldCommand(AdbDevice.FIRST_KEY_COMBINATION_SDK));

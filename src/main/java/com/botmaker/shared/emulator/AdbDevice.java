@@ -367,7 +367,8 @@ public final class AdbDevice implements AutoCloseable {
         // Its step says the length only: the text may be a password a bot types into a game.
         DeviceSteps.step(endpoint(), "input text (" + text.length() + " characters)", () -> {
             try {
-                return shell("input text " + argument);
+                // shellOnce, not shell: shell records a step of its own, which would name the text.
+                return shellOnce("input text " + argument);
             } catch (RuntimeException e) {
                 // shell's own message quotes the command, and so the text.
                 throw new RuntimeException("input text failed on " + endpoint());
@@ -728,12 +729,21 @@ public final class AdbDevice implements AutoCloseable {
      * restarting, and the run waited with it for good.
      */
     private String shellOnce(String command) {
-        ScheduledFuture<?> cut = cutAfter(SHELL_DEADLINE, "shell '" + DeviceSteps.clip(command) + "'");
+        ScheduledFuture<?> cut = cutAfter(SHELL_DEADLINE, "shell '" + commandName(command) + "'");
         try {
             return shellHeld(command);
         } finally {
             cut.cancel(false);
         }
+    }
+
+    /**
+     * A command's first two words, {@code input text}, without what follows: what a timeout logs, since an
+     * {@code input text} carries what was typed, a login or worse.
+     */
+    static String commandName(String command) {
+        String[] words = command.strip().split("\\s+", 3);
+        return words.length < 2 ? words[0] : words[0] + " " + words[1];
     }
 
     private String shellHeld(String command) {
@@ -742,18 +752,18 @@ public final class AdbDevice implements AutoCloseable {
         } catch (AdbShellSession.Failed e) {
             dropSession();
             if (e.delivered()) {
-                throw new RuntimeException("shell '" + command + "' failed on " + endpoint() + ": "
+                throw new RuntimeException("shell '" + commandName(command) + "' failed on " + endpoint() + ": "
                         + e.getMessage(), e);
             }
             try {
                 return session().run(command);
             } catch (Exception retry) {
-                throw new RuntimeException("shell '" + command + "' failed on " + endpoint() + ": "
+                throw new RuntimeException("shell '" + commandName(command) + "' failed on " + endpoint() + ": "
                         + retry.getMessage(), retry);
             }
         } catch (Exception e) {
             dropSession();
-            throw new RuntimeException("shell '" + command + "' failed on " + endpoint() + ": "
+            throw new RuntimeException("shell '" + commandName(command) + "' failed on " + endpoint() + ": "
                     + e.getMessage(), e);
         }
     }
