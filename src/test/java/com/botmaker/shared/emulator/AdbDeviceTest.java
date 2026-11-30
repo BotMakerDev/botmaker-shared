@@ -146,10 +146,16 @@ class AdbDeviceTest {
     }
 
     @Test
-    void clearingAFieldGoesToItsEndThenDeletesPastWhatItHolds() {
-        String command = AdbDevice.clearFieldCommand();
+    void clearingAFieldBeforeAndroid13GoesToItsEndThenDeletesPastWhatItHolds() {
+        String command = AdbDevice.clearFieldCommand(AdbDevice.FIRST_KEY_COMBINATION_SDK - 1);
         assertTrue(command.startsWith("input keyevent 123 67 "), command);
         assertEquals(AdbDevice.CLEARED_CHARACTERS,
                 List.of(command.split(" ")).stream().filter("67"::equals).count());
+    }
+
+    @Test
+    void clearingAFieldFromAndroid13SelectsAllThenDeletesOnce() {
+        assertEquals("input keycombination 113 29 && input keyevent 67",
+                AdbDevice.clearFieldCommand(AdbDevice.FIRST_KEY_COMBINATION_SDK));
     }
 }

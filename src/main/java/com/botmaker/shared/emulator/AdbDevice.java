@@ -64,6 +64,9 @@ public final class AdbDevice implements AutoCloseable {
     /** The held shell — opened on first use, dropped and re-opened when it dies. See {@link AdbShellSession}. */
     private AdbShellSession session;
 
+    /** The device's API level once {@link #apiLevel()} read it; -1 before. */
+    private volatile int apiLevel = -1;
+
     private AdbDevice(AdbEndpoint endpoint, Dadb dadb) {
         this(endpoint, dadb, null, null, STREAMED_LIMIT);
     }
@@ -307,20 +310,45 @@ public final class AdbDevice implements AutoCloseable {
     private static final int KEYCODE_MOVE_END = 123;
     private static final int KEYCODE_DEL = 67;
 
-    /** As many deletes as {@link #clearField} sends: past the longest login or password a field holds. */
+    /** Android's {@code KEYCODE_CTRL_LEFT} and {@code KEYCODE_A}: Ctrl+A, the focused field's text selected. */
+    private static final int KEYCODE_CTRL_LEFT = 113;
+    private static final int KEYCODE_A = 29;
+
+    /** Android 13 (API 33), the first whose {@code input} has {@code keycombination}. */
+    static final int FIRST_KEY_COMBINATION_SDK = 33;
+
+    /** As many deletes as {@link #clearField} sends on an Android older than 13: past the longest login or password. */
     static final int CLEARED_CHARACTERS = 100;
 
     /**
-     * Empties the focused field: the caret to its end, then {@link #CLEARED_CHARACTERS} deletes, in one {@code input
-     * keyevent}. Android's shell has no select-all on every version, and a field typed into without it kept what it
-     * held (2026-11-29, an email typed after the last one).
+     * Empties the focused field: on Android 13 or newer Ctrl+A then one delete; older, the caret to its end, then
+     * {@link #CLEARED_CHARACTERS} deletes. A field typed into without it kept what it held (2026-11-29, an email typed
+     * after the last one). The hundred deletes were every Android's way until 2026-11-30, when they waited on a
+     * Waydroid too short of memory to take them, a key at a time.
      */
     public void clearField() {
-        shell(clearFieldCommand());
+        shell(clearFieldCommand(apiLevel()));
     }
 
-    static String clearFieldCommand() {
+    static String clearFieldCommand(int sdk) {
+        if (sdk >= FIRST_KEY_COMBINATION_SDK) {
+            return "input keycombination " + KEYCODE_CTRL_LEFT + " " + KEYCODE_A + " && input keyevent " + KEYCODE_DEL;
+        }
         return "input keyevent " + KEYCODE_MOVE_END + (" " + KEYCODE_DEL).repeat(CLEARED_CHARACTERS);
+    }
+
+    /** The device's API level, read once; 0 when it does not say, so the oldest way is taken. */
+    private int apiLevel() {
+        int known = apiLevel;
+        if (known >= 0) return known;
+        int read;
+        try {
+            read = Integer.parseInt(shell("getprop ro.build.version.sdk").strip());
+        } catch (RuntimeException unread) {
+            read = 0;
+        }
+        apiLevel = read;
+        return read;
     }
 
     /**
@@ -688,7 +716,27 @@ public final class AdbDevice implements AutoCloseable {
         return DeviceSteps.step(endpoint(), command, () -> shellOnce(command), DeviceSteps::clip);
     }
 
+    /**
+     * How long a held-shell command may go unanswered: a tap, a key or a {@code pm list} answers in a second or two.
+     * Installs, which take minutes, go through their own {@code dadb.shell} and are not held to it.
+     */
+    private static final Duration SHELL_DEADLINE = Duration.ofSeconds(30);
+
+    /**
+     * One command through the held shell, the connection cut ({@link #cutAfter}) when it goes unanswered past
+     * {@link #SHELL_DEADLINE}: on 2026-11-30 a {@code input keyevent} waited on a Waydroid whose system server was
+     * restarting, and the run waited with it for good.
+     */
     private String shellOnce(String command) {
+        ScheduledFuture<?> cut = cutAfter(SHELL_DEADLINE, "shell '" + DeviceSteps.clip(command) + "'");
+        try {
+            return shellHeld(command);
+        } finally {
+            cut.cancel(false);
+        }
+    }
+
+    private String shellHeld(String command) {
         try {
             return session().run(command);
         } catch (AdbShellSession.Failed e) {

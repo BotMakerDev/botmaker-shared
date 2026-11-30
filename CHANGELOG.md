@@ -14,6 +14,14 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An emulator command that never answers no longer holds a run for good** (2026-11-30): a held-shell command
+  unanswered after 30 s cuts the connection, as a frame grab does after 20 s, so the run fails the step and recovers.
+  A Waydroid whose system server was restarting had left `input keyevent` waiting forever.
+- **Clearing a field is Ctrl+A and one delete on Android 13 or newer** (2026-11-30), not the caret to its end and a
+  hundred deletes, which older Android keeps.
+
 ### Security
 
 - **A screen's tree never states a secret** (2026-11-29): a password field's text is read as bullets, one a
