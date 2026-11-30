@@ -16,6 +16,10 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ### Fixed
 
+- **OpenCV's library is unpacked once into the cache** (2026-11-30, `~/.cache/botmaker/opencv/<jar>/`), and every
+  JVM loads it from there. OpenPnP's `loadLocally` unpacked a 63 MB copy into a new `/tmp` folder per JVM and deleted
+  it only on a clean exit: 52 left by killed runs and tests held 3.2 GB of a tmpfs `/tmp`, enough to starve Waydroid.
+  `loadLocally` stays the fallback.
 - **An emulator command that never answers no longer holds a run for good** (2026-11-30): a held-shell command
   unanswered after 30 s cuts the connection, as a frame grab does after 20 s, so the run fails the step and recovers.
   A Waydroid whose system server was restarting had left `input keyevent` waiting forever.
