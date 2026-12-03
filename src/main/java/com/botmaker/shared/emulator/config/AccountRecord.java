@@ -26,9 +26,11 @@ import java.util.Set;
  *                    none; always none for another kind
  * @param playsAt     the place a launch target's account plays at, by the place's key ({@code this-pc/android/MEmu_1}),
  *                    or {@code ""} for any free place; always {@code ""} for another kind
+ * @param neverDealt  whether no run is ever dealt this account: the user's own, kept in the book to sign in with by
+ *                    hand (2026-12-03, the user's call)
  */
 public record AccountRecord(Kind kind, String name, String note, List<String> aliases, Verification verify,
-                            String target, Optional<Key> signsInWith, String playsAt) {
+                            String target, Optional<Key> signsInWith, String playsAt, boolean neverDealt) {
 
     public AccountRecord {
         if (kind == null || kind == Kind.UNKNOWN) {
@@ -62,6 +64,12 @@ public record AccountRecord(Kind kind, String name, String note, List<String> al
         }
         aliases = List.copyOf(kept);
         verify = verify == null ? Verification.DEFAULT : verify;
+    }
+
+    /** An account any run may be dealt. */
+    public AccountRecord(Kind kind, String name, String note, List<String> aliases, Verification verify,
+                         String target, Optional<Key> signsInWith, String playsAt) {
+        this(kind, name, note, aliases, verify, target, signsInWith, playsAt, false);
     }
 
     /** A Google, Facebook or mail account: no launch target, so no link. */
@@ -116,21 +124,26 @@ public record AccountRecord(Kind kind, String name, String note, List<String> al
     }
 
     public AccountRecord withNote(String next) {
-        return new AccountRecord(kind, name, next, aliases, verify, target, signsInWith, playsAt);
+        return new AccountRecord(kind, name, next, aliases, verify, target, signsInWith, playsAt, neverDealt);
     }
 
     public AccountRecord withAliases(List<String> next) {
-        return new AccountRecord(kind, name, note, next, verify, target, signsInWith, playsAt);
+        return new AccountRecord(kind, name, note, next, verify, target, signsInWith, playsAt, neverDealt);
     }
 
     /** This launch target's account signing in with {@code next}, or with none. */
     public AccountRecord withSignsInWith(Optional<Key> next) {
-        return new AccountRecord(kind, name, note, aliases, verify, target, next, playsAt);
+        return new AccountRecord(kind, name, note, aliases, verify, target, next, playsAt, neverDealt);
     }
 
     /** This launch target's account playing at the place keyed {@code next}, or at any free place for {@code ""}. */
     public AccountRecord withPlaysAt(String next) {
-        return new AccountRecord(kind, name, note, aliases, verify, target, signsInWith, next);
+        return new AccountRecord(kind, name, note, aliases, verify, target, signsInWith, next, neverDealt);
+    }
+
+    /** This account kept from every run's deal, or dealt again. */
+    public AccountRecord withNeverDealt(boolean next) {
+        return new AccountRecord(kind, name, note, aliases, verify, target, signsInWith, playsAt, next);
     }
 
     /** This account with {@code address} among its aliases too; the same account when it answers to it already. */
@@ -147,7 +160,7 @@ public record AccountRecord(Kind kind, String name, String note, List<String> al
     }
 
     public AccountRecord withVerify(Verification next) {
-        return new AccountRecord(kind, name, note, aliases, next, target, signsInWith, playsAt);
+        return new AccountRecord(kind, name, note, aliases, next, target, signsInWith, playsAt, neverDealt);
     }
 
     /**

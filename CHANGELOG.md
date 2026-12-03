@@ -12,6 +12,11 @@ whoever is debugging a capture, a launch or an OCR result, not for a bot author.
 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
+## [Unreleased]
+
+- **An account kept from every run's deal** (2026-12-03): `AccountRecord.neverDealt`, with `withNeverDealt`; every
+  wither keeps it, and the eight-field constructor makes an account any run may be dealt.
+
 ## [0.12.0] — 2026-11-30
 
 ### Fixed

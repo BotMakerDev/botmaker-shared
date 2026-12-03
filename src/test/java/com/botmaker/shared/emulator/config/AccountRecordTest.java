@@ -125,4 +125,13 @@ class AccountRecordTest {
         assertTrue(AccountRecord.Key.parse("launch-target:x").isEmpty());
         assertTrue(AccountRecord.Key.parse(null).isEmpty());
     }
+
+    @Test
+    void anAccountIsDealtUntilKeptFromDealsAndEveryWitherKeepsThat() {
+        assertFalse(ONE.neverDealt());
+        AccountRecord kept = ONE.withNeverDealt(true);
+        assertTrue(kept.withNote("mine").withAlias("x@example.com").withVerify(Verification.CODE).neverDealt());
+        assertEquals(ONE.key(), kept.key(), "the same account");
+        assertFalse(kept.withNeverDealt(false).neverDealt());
+    }
 }
