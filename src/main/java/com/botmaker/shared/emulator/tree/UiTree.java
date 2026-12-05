@@ -138,6 +138,11 @@ public record UiTree(List<UiNode> roots) {
         return new UiTree(roots.stream().filter(root -> root.packageName().equals(packageName)).toList());
     }
 
+    /** This tree in a frame whose top {@code dy} rows were cut: every node {@link UiNode#raised raised}. */
+    public UiTree raised(int dy) {
+        return dy == 0 ? this : new UiTree(roots.stream().map(root -> root.raised(dy)).toList());
+    }
+
     /** Every node, depth first in the dump's order. */
     public List<UiNode> all() {
         List<UiNode> nodes = new ArrayList<>();

@@ -822,6 +822,33 @@ public final class AdbDevice implements AutoCloseable {
         return Optional.of(currentApp()).filter(app -> !app.isEmpty());
     }
 
+    /** The status bar's inset line of {@code dumpsys window}: Android 12 and 13 name it ITYPE_STATUS_BAR, 14 on statusBars. */
+    static final String STATUS_BAR = "dumpsys window | grep -m1 -E 'InsetsSource type=(ITYPE_STATUS_BAR|statusBars)'";
+
+    private static final Pattern STATUS_BAR_FRAME =
+            Pattern.compile("frame=\\[\\d+,(\\d+)]\\[\\d+,(\\d+)] visible=(true|false)");
+
+    /**
+     * How tall the status bar shown over the focused app is, in device pixels; 0 when it is hidden (a game in full
+     * screen, Waydroid, which draws none) or unknown. The same page sits that much lower on an Android Studio
+     * emulator than on Waydroid (2026-12-05: 63 px on an API 33 AVD at 420 dpi).
+     */
+    public int statusBarHeight() {
+        try {
+            return parseStatusBarHeight(shell(STATUS_BAR));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** {@link #STATUS_BAR}'s line read: the frame's height while visible, else 0. */
+    static int parseStatusBarHeight(String line) {
+        if (line == null) return 0;
+        Matcher m = STATUS_BAR_FRAME.matcher(line);
+        if (!m.find() || !m.group(3).equals("true")) return 0;
+        return Math.max(0, Integer.parseInt(m.group(2)) - Integer.parseInt(m.group(1)));
+    }
+
     /** Whether {@link #FOCUS}'s lines name no focused window and no focused app. */
     static boolean noFocus(String focus) {
         return focus == null || !(focus.contains("mCurrentFocus=Window") || SOME_FOCUSED_APP.matcher(focus).find());

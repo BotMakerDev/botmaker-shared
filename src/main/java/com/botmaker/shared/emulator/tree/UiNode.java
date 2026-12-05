@@ -42,6 +42,15 @@ public record UiNode(String id, String text, String label, String className, Str
         return new Rectangle(bounds);
     }
 
+    /** This node and every child moved {@code dy} pixels up: read in a frame whose top {@code dy} rows were cut. */
+    public UiNode raised(int dy) {
+        if (dy == 0) return this;
+        Rectangle moved = new Rectangle(bounds);
+        moved.translate(0, -dy);
+        return new UiNode(id, text, label, className, packageName, moved, traits,
+                children.stream().map(child -> child.raised(dy)).toList());
+    }
+
     public boolean has(Trait trait) {
         return traits.contains(trait);
     }

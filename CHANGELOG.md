@@ -14,6 +14,9 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **The status bar's height** (2026-12-05): `AdbDevice.statusBarHeight()` reads it from `dumpsys window`, 0 while
+  hidden or on Waydroid, which draws none; `UiTree.raised` and `UiNode.raised` move a tree into a frame whose top rows
+  were cut.
 - **An account kept from every run's deal** (2026-12-03): `AccountRecord.neverDealt`, with `withNeverDealt`; every
   wither keeps it, and the eight-field constructor makes an account any run may be dealt.
 

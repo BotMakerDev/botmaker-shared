@@ -164,4 +164,15 @@ class AdbDeviceTest {
         assertEquals("input keycombination 113 29 && input keyevent 67",
                 AdbDevice.clearFieldCommand(AdbDevice.FIRST_KEY_COMBINATION_SDK));
     }
+
+    @Test
+    void theStatusBarIsAsTallAsItsFrameWhileShown() {
+        assertEquals(63, AdbDevice.parseStatusBarHeight(
+                "        InsetsSource type=ITYPE_STATUS_BAR frame=[0,0][1080,63] visible=true insetsRoundedCornerFrame=false"));
+        assertEquals(0, AdbDevice.parseStatusBarHeight(
+                "        InsetsSource type=ITYPE_STATUS_BAR frame=[0,0][1080,0] visible=false"), "Waydroid draws none");
+        assertEquals(0, AdbDevice.parseStatusBarHeight(
+                "InsetsSource type=statusBars frame=[0,0][1080,63] visible=false"), "hidden by a full-screen game");
+        assertEquals(0, AdbDevice.parseStatusBarHeight(""));
+    }
 }
