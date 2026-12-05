@@ -14,6 +14,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **The reference device's recipe** (2026-12-06, spec `2026-12-05-reference-device-design.md`):
+  `emulator.reference.ReferenceDevices.ANDROID_34_V1` is the Android 14 Google Play device every mapped bot runs on.
+  It holds the system image per processor kind, at revision 14; 1080×1920 at 420 dpi; the Android settings it holds;
+  English and UTC; software GPU. `AvdIni` writes its AVD's `config.ini`. `Fingerprint` reads what a booted device
+  holds against the recipe, and against the one saved with the snapshot. Nothing builds or boots it yet.
 - **The status bar's height** (2026-12-05): `AdbDevice.statusBarHeight()` reads it from `dumpsys window`, 0 while
   hidden or on Waydroid, which draws none; `UiTree.raised` and `UiNode.raised` move a tree into a frame whose top rows
   were cut.

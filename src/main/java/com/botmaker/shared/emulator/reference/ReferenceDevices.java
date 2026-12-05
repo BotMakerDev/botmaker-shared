@@ -1,0 +1,100 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.shared.emulator.reference;
+
+import com.botmaker.shared.emulator.CpuAbi;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.EmulatorVersion;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.Gpu;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.Screen;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.SystemImage;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import static com.botmaker.shared.emulator.reference.DeviceSetting.Namespace.GLOBAL;
+import static com.botmaker.shared.emulator.reference.DeviceSetting.Namespace.SECURE;
+import static com.botmaker.shared.emulator.reference.DeviceSetting.Namespace.SYSTEM;
+
+/**
+ * Every reference device BotMaker defines, by version (spec {@code 2026-12-05-reference-device-design.md}). A new
+ * version is a new constant; an old one stays while a bot may name it.
+ */
+public enum ReferenceDevices {
+
+    /**
+     * Android 14 with Google Play, 1080×1920 at 420 dpi, light, English, UTC (2026-12-06, the user's call). Two of its
+     * settings are read back, not written: SystemUI derives {@code navigation_mode} from the {@code navbar} overlay, and
+     * {@code ui_night_mode} reaches {@code UiModeManager} only at boot, so the build sets them by their own commands.
+     */
+    ANDROID_34_V1("android-34-v1", "Android 14 reference, v1", new ReferenceDevice("android-34", 1,
+            Map.of(CpuAbi.X86_64, new SystemImage(34, "google_apis_playstore", CpuAbi.X86_64, 14),
+                    CpuAbi.ARM64_V8A, new SystemImage(34, "google_apis_playstore", CpuAbi.ARM64_V8A, 14)),
+            new EmulatorVersion(37, 2, 13), new Screen(1080, 1920, 420), 4096, 4, Gpu.SWIFTSHADER, "en-US", "UTC",
+            List.of(
+                    // Look: light theme, font as made, no bold, no high contrast, no colour changes.
+                    DeviceSetting.of(SECURE, "ui_night_mode", "1"),
+                    DeviceSetting.of(SYSTEM, "font_scale", "1.0"),
+                    DeviceSetting.of(SECURE, "font_weight_adjustment", "0"),
+                    DeviceSetting.of(SECURE, "high_text_contrast_enabled", "0"),
+                    DeviceSetting.of(SECURE, "accessibility_display_inversion_enabled", "0"),
+                    DeviceSetting.of(SECURE, "accessibility_display_daltonizer_enabled", "0"),
+                    // Screen: portrait, never turned, never off.
+                    DeviceSetting.of(SYSTEM, "accelerometer_rotation", "0"),
+                    DeviceSetting.of(SYSTEM, "user_rotation", "0"),
+                    DeviceSetting.of(SYSTEM, "screen_off_timeout", "2147483647"),
+                    DeviceSetting.of(GLOBAL, "stay_on_while_plugged_in", "7"),
+                    // Motion: none.
+                    DeviceSetting.of(GLOBAL, "window_animation_scale", "0"),
+                    DeviceSetting.of(GLOBAL, "transition_animation_scale", "0"),
+                    DeviceSetting.of(GLOBAL, "animator_duration_scale", "0"),
+                    // Clock: 12 hours, the zone the recipe sets.
+                    DeviceSetting.of(SYSTEM, "time_12_24", "12"),
+                    DeviceSetting.of(GLOBAL, "auto_time_zone", "0"),
+                    // Input: the on-screen keyboard never shows beside the hardware one; 3-button navigation.
+                    DeviceSetting.of(SECURE, "show_ime_with_hard_keyboard", "0"),
+                    DeviceSetting.of(SECURE, "navigation_mode", "0"),
+                    // Quiet: Do Not Disturb, nothing gets through.
+                    DeviceSetting.of(GLOBAL, "zen_mode", "2"),
+                    // Frozen: no location, no Play Protect scan of an installed app.
+                    DeviceSetting.of(SECURE, "location_mode", "0"),
+                    DeviceSetting.of(GLOBAL, "package_verifier_enable", "0"),
+                    DeviceSetting.of(GLOBAL, "verifier_verify_adb_installs", "0"),
+                    DeviceSetting.of(GLOBAL, "package_verifier_user_consent", "-1"),
+                    DeviceSetting.of(GLOBAL, "upload_apk_enable", "0")))),
+    UNKNOWN("unknown", "Unknown reference", null);
+
+    private final String id;
+    private final String displayName;
+    private final ReferenceDevice recipe;
+
+    ReferenceDevices(String id, String displayName, ReferenceDevice recipe) {
+        this.id = id;
+        this.displayName = displayName;
+        this.recipe = recipe;
+    }
+
+    /** What a bot records, {@code android-34-v1}. */
+    public String id() {
+        return id;
+    }
+
+    public String displayName() {
+        return displayName;
+    }
+
+    /** The recipe; {@link #UNKNOWN} has none and throws, so a caller checks it first. */
+    public ReferenceDevice recipe() {
+        if (recipe == null) throw new IllegalStateException("No recipe for " + id);
+        return recipe;
+    }
+
+    /** The version named {@code id}; {@link #UNKNOWN} for one this build doesn't know, never a throw. */
+    public static ReferenceDevices fromId(String id) {
+        String wanted = id == null ? "" : id.strip().toLowerCase(Locale.ROOT);
+        return Arrays.stream(values()).filter(ref -> ref != UNKNOWN && ref.id.equals(wanted))
+                .findFirst().orElse(UNKNOWN);
+    }
+}
