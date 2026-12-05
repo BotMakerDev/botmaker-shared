@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -151,6 +152,19 @@ public final class AvdPlatform implements EmulatorPlatform {
             if (!taken.contains(port) && free.test(port) && free.test(port + 1)) ports.add(port);
         }
         return ports;
+    }
+
+    /**
+     * One console port to start an emulator on now: the lowest even one no listed emulator holds, where both it and
+     * its adbd's port are free. Empty when the range is full.
+     */
+    public static OptionalInt freePort() {
+        Set<Integer> taken = new HashSet<>();
+        for (AdbTools.ServerDevice device : AdbTools.devices()) {
+            int port = serialPort(device.serial());
+            if (port > 0) taken.add(port);
+        }
+        return plannedPorts(1, taken, AvdPlatform::free).stream().mapToInt(Integer::intValue).findFirst();
     }
 
     /**

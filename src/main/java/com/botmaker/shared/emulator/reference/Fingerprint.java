@@ -4,11 +4,21 @@
 package com.botmaker.shared.emulator.reference;
 
 import com.botmaker.shared.emulator.reference.ReferenceDevice.Screen;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * What a booted reference device holds, read back from it: checked against its recipe before its snapshot is saved,
@@ -68,6 +78,138 @@ public record Fingerprint(Screen screen, Map<DeviceSetting.Key, String> settings
             found.add("Play services is " + playServices + ", the snapshot was built with " + built.playServices());
         }
         return List.copyOf(found);
+    }
+
+    /**
+     * One shell script that prints every value a fingerprint holds, each after its own {@code @@} line: one adb
+     * round trip. {@link #parse} reads what it printed.
+     */
+    public static String readScript(ReferenceDevice recipe) {
+        List<String> parts = new ArrayList<>();
+        probe(parts, SIZE, "wm size");
+        probe(parts, DENSITY, "wm density");
+        probe(parts, LOCALE, "getprop persist.sys.locale; getprop ro.product.locale");
+        probe(parts, TIMEZONE, "getprop persist.sys.timezone");
+        probe(parts, WEBVIEW, "dumpsys webviewupdate | grep 'Current WebView package'");
+        probe(parts, PLAY_SERVICES, "dumpsys package com.google.android.gms | grep versionName");
+        for (DeviceSetting setting : recipe.settings()) {
+            DeviceSetting.Key key = setting.key();
+            probe(parts, SETTING + key, "settings get " + key.namespace().id() + " " + key.name());
+        }
+        return String.join("; ", parts);
+    }
+
+    /**
+     * The fingerprint {@link #readScript} printed. A value not printed reads {@value #UNREAD}, a setting not printed
+     * is left out (so {@link #mismatches} names it), and a screen size or density not printed throws.
+     */
+    public static Fingerprint parse(ReferenceDevice recipe, String output) {
+        Map<String, List<String>> sections = new LinkedHashMap<>();
+        List<String> current = null;
+        for (String raw : output.split("\\R")) {
+            String line = raw.strip();
+            if (line.startsWith(MARK)) {
+                current = sections.computeIfAbsent(line.substring(MARK.length()), k -> new ArrayList<>());
+            } else if (current != null && !line.isEmpty()) {
+                current.add(line);
+            }
+        }
+        int[] size = numbers(sections.get(SIZE), "size", 2);
+        int[] density = numbers(sections.get(DENSITY), "density", 1);
+        Map<DeviceSetting.Key, String> settings = new LinkedHashMap<>();
+        for (DeviceSetting setting : recipe.settings()) {
+            String read = first(sections.get(SETTING + setting.key()));
+            if (read != null && !read.equals("null")) settings.put(setting.key(), read);
+        }
+        String webView = first(sections.get(WEBVIEW));
+        if (webView != null) webView = after(webView.replace(")", ""), ',');
+        String playServices = first(sections.get(PLAY_SERVICES));
+        if (playServices != null) playServices = after(playServices, '=');
+        return new Fingerprint(new Screen(size[0], size[1], density[0]), settings, orUnread(first(sections.get(LOCALE))),
+                orUnread(first(sections.get(TIMEZONE))), orUnread(webView), orUnread(playServices));
+    }
+
+    /** This fingerprint as the JSON kept beside the snapshot. */
+    public String toJson() {
+        ObjectNode root = JSON.createObjectNode();
+        ObjectNode shown = root.putObject("screen");
+        shown.put("width", screen.width()).put("height", screen.height()).put("dpi", screen.dpi());
+        ObjectNode values = root.putObject("settings");
+        new TreeMap<>(settings.entrySet().stream().collect(Collectors.toMap(
+                e -> e.getKey().toString(), Map.Entry::getValue))).forEach(values::put);
+        root.put("locale", locale).put("timezone", timezone).put("webView", webView).put("playServices", playServices);
+        try {
+            return JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The fingerprint {@link #toJson} wrote; empty when the text is not one. */
+    public static Optional<Fingerprint> fromJson(String text) {
+        try {
+            JsonNode root = JSON.readTree(text);
+            JsonNode shown = root.path("screen");
+            Map<DeviceSetting.Key, String> settings = new LinkedHashMap<>();
+            for (Map.Entry<String, JsonNode> entry : root.path("settings").properties()) {
+                int slash = entry.getKey().indexOf('/');
+                if (slash < 0) continue;
+                DeviceSetting.Namespace namespace = DeviceSetting.Namespace.fromId(entry.getKey().substring(0, slash));
+                if (namespace == DeviceSetting.Namespace.UNKNOWN) continue;
+                settings.put(new DeviceSetting.Key(namespace, entry.getKey().substring(slash + 1)),
+                        entry.getValue().asText());
+            }
+            return Optional.of(new Fingerprint(new Screen(shown.path("width").asInt(), shown.path("height").asInt(),
+                    shown.path("dpi").asInt()), settings, root.path("locale").asText(), root.path("timezone").asText(),
+                    root.path("webView").asText(), root.path("playServices").asText()));
+        } catch (JsonProcessingException | IllegalArgumentException notAFingerprint) {
+            return Optional.empty();
+        }
+    }
+
+    /** What a value nothing printed reads as. */
+    public static final String UNREAD = "unread";
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String MARK = "@@";
+    private static final String SIZE = "size";
+    private static final String DENSITY = "density";
+    private static final String LOCALE = "locale";
+    private static final String TIMEZONE = "timezone";
+    private static final String WEBVIEW = "webview";
+    private static final String PLAY_SERVICES = "play-services";
+    private static final String SETTING = "setting ";
+    private static final Pattern NUMBER = Pattern.compile("\\d+");
+
+    private static void probe(List<String> parts, String section, String command) {
+        parts.add("echo " + MARK + section);
+        parts.add(command);
+    }
+
+    /** The first {@code count} numbers of the override line if there is one, else of the physical one. */
+    private static int[] numbers(List<String> lines, String what, int count) {
+        if (lines != null) {
+            String line = lines.stream().filter(l -> l.startsWith("Override")).findFirst()
+                    .orElse(lines.isEmpty() ? "" : lines.getFirst());
+            Matcher m = NUMBER.matcher(line);
+            int[] found = new int[count];
+            int n = 0;
+            while (n < count && m.find()) found[n++] = Integer.parseInt(m.group());
+            if (n == count) return found;
+        }
+        throw new IllegalArgumentException("The screen " + what + " was not read");
+    }
+
+    private static String first(List<String> lines) {
+        return lines == null ? null : lines.stream().filter(l -> !l.isBlank()).findFirst().orElse(null);
+    }
+
+    private static String after(String text, char separator) {
+        return text.substring(text.lastIndexOf(separator) + 1).strip();
+    }
+
+    private static String orUnread(String value) {
+        return value == null || value.isBlank() ? UNREAD : value;
     }
 
     private static String said(Screen screen) {

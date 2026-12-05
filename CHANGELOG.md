@@ -14,6 +14,15 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **Building the reference device** (2026-12-06): `emulator.reference.ReferenceBuild.build(recipe, abi, progress)`
+  installs the recipe's system image, creates its AVD, boots it cold, sets every recipe value, cuts Google Play's
+  background data so nothing updates WebView or Play services, reads every value back and saves the snapshot
+  `reference` with its `fingerprint.json`. It stops with the licence text when `sdkmanager` needs one accepted, and
+  refuses an image of another revision or a device that reads back otherwise. `isBuilt` says whether this PC holds
+  one. `Fingerprint` gains its read-back script, its parse and its JSON; `AndroidSdk` gains `adb()` and `tool(Tool)`,
+  `AvdPlatform` gains `freePort()`. Nothing calls it yet.
+- **`Spawn.run` closes the child's input** (2026-12-06): a command that asks a question (sdkmanager's licence,
+  avdmanager's hardware profile) reads end of input and takes its default, instead of waiting out the timeout.
 - **The reference device's recipe** (2026-12-06, spec `2026-12-05-reference-device-design.md`):
   `emulator.reference.ReferenceDevices.ANDROID_34_V1` is the Android 14 Google Play device every mapped bot runs on.
   It holds the system image per processor kind, at revision 14; 1080×1920 at 420 dpi; the Android settings it holds;

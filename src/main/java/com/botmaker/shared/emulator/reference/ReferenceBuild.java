@@ -1,0 +1,422 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.shared.emulator.reference;
+
+import com.botmaker.shared.Spawn;
+import com.botmaker.shared.emulator.AndroidSdk;
+import com.botmaker.shared.emulator.AvdPlatform;
+import com.botmaker.shared.emulator.CpuAbi;
+import com.botmaker.shared.emulator.reference.DeviceSetting.Key;
+import com.botmaker.shared.emulator.reference.DeviceSetting.Namespace;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.EmulatorVersion;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.SystemImage;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Builds a reference device on this PC from its recipe: installs the image, creates the AVD, boots it cold, sets every
+ * recipe value, reads them all back and saves the snapshot {@value #SNAPSHOT} with its {@link Fingerprint} beside it.
+ * Nothing here is ever published: each PC builds its own (the image's licence, and a snapshot is tied to its emulator
+ * and host).
+ *
+ * <p>It never updates a package (no {@code --update}, no {@code pm install}), never accepts a licence for the user,
+ * and refuses an image whose revision is not the recipe's, since {@code sdkmanager} installs only the newest one.
+ */
+public final class ReferenceBuild {
+
+    /** The snapshot a run boots from. */
+    public static final String SNAPSHOT = "reference";
+    /** The file beside the AVD's snapshots that says what {@value #SNAPSHOT} holds. */
+    public static final String FINGERPRINT_FILE = "fingerprint.json";
+
+    private static final Duration SHORT = Duration.ofSeconds(30);
+    private static final Duration INSTALL = Duration.ofMinutes(45);
+    private static final Duration BOOT = Duration.ofMinutes(10);
+    private static final Duration POLL = Duration.ofSeconds(2);
+    private static final Duration STOP = Duration.ofSeconds(30);
+    private static final String PLAY_STORE = "com.android.vending";
+    private static final Pattern UID = Pattern.compile("package:" + Pattern.quote(PLAY_STORE) + " uid:(\\d+)");
+
+    /**
+     * Two recipe settings Android derives from state of its own, so writing them does nothing: each is set by its own
+     * command and stays in the recipe only to be read back.
+     */
+    static final Map<Key, String> OWN_COMMAND = Map.of(
+            new Key(Namespace.SECURE, "navigation_mode"),
+            "cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton",
+            new Key(Namespace.SECURE, "ui_night_mode"), "cmd uimode night no");
+
+    private ReferenceBuild() {}
+
+    /** How a build ended. */
+    public sealed interface Result permits Built, Licence, Failed {}
+
+    /** The snapshot is saved, holding {@code fingerprint}. */
+    public record Built(Fingerprint fingerprint) implements Result {}
+
+    /** {@code sdkmanager} needs a licence the user has not accepted: show {@code text}, nothing was installed. */
+    public record Licence(String text) implements Result {}
+
+    /** The build stopped; {@code reason} is for a person. */
+    public record Failed(String reason) implements Result {}
+
+    /** Whether {@code recipe}'s snapshot and its fingerprint are on this PC. */
+    public static boolean isBuilt(ReferenceDevice recipe) {
+        return isBuilt(recipe, AndroidSdk.avdHome());
+    }
+
+    static boolean isBuilt(ReferenceDevice recipe, Path avdHome) {
+        Path avd = avdFolder(avdHome, recipe);
+        return Files.isDirectory(avd.resolve("snapshots").resolve(SNAPSHOT))
+                && Files.isRegularFile(avd.resolve(FINGERPRINT_FILE));
+    }
+
+    /** {@code <avdHome>/<avdName>.avd}. */
+    public static Path avdFolder(Path avdHome, ReferenceDevice recipe) {
+        return avdHome.resolve(recipe.avdName() + ".avd");
+    }
+
+    /** Builds {@code recipe} for a PC of processor kind {@code abi}, saying each step to {@code progress}. */
+    public static Result build(ReferenceDevice recipe, CpuAbi abi, Consumer<BuildStep> progress) {
+        Optional<Path> sdk = AndroidSdk.home();
+        if (sdk.isEmpty()) return new Failed("No Android SDK on this PC");
+        Optional<Path> sdkmanager = AndroidSdk.tool(AndroidSdk.Tool.SDKMANAGER);
+        Optional<Path> avdmanager = AndroidSdk.tool(AndroidSdk.Tool.AVDMANAGER);
+        if (sdkmanager.isEmpty() || avdmanager.isEmpty()) {
+            return new Failed("The Android SDK's command-line tools are not installed (cmdline-tools;latest)");
+        }
+        Optional<Path> emulator = AndroidSdk.emulator();
+        if (emulator.isEmpty()) return new Failed("The Android emulator is not installed");
+        // The SDK's own adb only: another one (a distribution's /usr/bin/adb) restarts the server and breaks capture.
+        Optional<Path> adb = AndroidSdk.adb();
+        if (adb.isEmpty()) return new Failed("The Android SDK's platform-tools are not installed");
+        OptionalInt port = AvdPlatform.freePort();
+        if (port.isEmpty()) return new Failed("No free emulator port");
+        Tools tools = new Tools(sdk.get(), sdkmanager.get(), avdmanager.get(), emulator.get(), adb.get(),
+                AndroidSdk.avdHome(), port.getAsInt());
+        return build(recipe, abi, progress, tools, Host.REAL);
+    }
+
+    /** Where each command is, and the console port the build's emulator takes. */
+    record Tools(Path sdk, Path sdkmanager, Path avdmanager, Path emulator, Path adb, Path avdHome, int port) {
+        String serial() {
+            return "emulator-" + port;
+        }
+    }
+
+    /** What the build does to this PC: run, start, write and wait, so a test can stand in for it. */
+    interface Host {
+        /** {@code command} run to its end; {@code null} past {@code timeout}. */
+        Spawn.Completed run(Duration timeout, List<String> command) throws IOException, InterruptedException;
+
+        /** {@code command} started and left running. */
+        Started start(List<String> command) throws IOException;
+
+        void write(Path file, String text) throws IOException;
+
+        /** The file's text; empty when there is none. */
+        Optional<String> read(Path file) throws IOException;
+
+        /** Now, in nanoseconds, for deadlines. */
+        long nanoTime();
+
+        void pause(Duration duration) throws InterruptedException;
+
+        Host REAL = new Host() {
+            @Override
+            public Spawn.Completed run(Duration timeout, List<String> command)
+                    throws IOException, InterruptedException {
+                return Spawn.run(timeout, command);
+            }
+
+            @Override
+            public Started start(List<String> command) throws IOException {
+                Process process = Spawn.detached(command);
+                return new Started() {
+                    @Override
+                    public boolean alive() {
+                        return process.isAlive();
+                    }
+
+                    @Override
+                    public void stop() throws InterruptedException {
+                        if (process.waitFor(STOP.toMillis(), TimeUnit.MILLISECONDS)) return;
+                        List<ProcessHandle> tree = process.descendants().toList();
+                        process.destroyForcibly();
+                        tree.forEach(ProcessHandle::destroyForcibly);
+                    }
+                };
+            }
+
+            @Override
+            public void write(Path file, String text) throws IOException {
+                Files.createDirectories(file.getParent());
+                Files.writeString(file, text);
+            }
+
+            @Override
+            public Optional<String> read(Path file) throws IOException {
+                return Files.isRegularFile(file) ? Optional.of(Files.readString(file)) : Optional.empty();
+            }
+
+            @Override
+            public long nanoTime() {
+                return System.nanoTime();
+            }
+
+            @Override
+            public void pause(Duration duration) throws InterruptedException {
+                Thread.sleep(duration);
+            }
+        };
+    }
+
+    /** A started emulator. */
+    interface Started {
+        boolean alive();
+
+        /** Waits a while for it to end after {@code emu kill}, then ends its whole process tree. */
+        void stop() throws InterruptedException;
+    }
+
+    static Result build(ReferenceDevice recipe, CpuAbi abi, Consumer<BuildStep> progress, Tools tools, Host host) {
+        Objects.requireNonNull(progress, "progress");
+        Optional<SystemImage> image = recipe.image(abi);
+        if (image.isEmpty()) {
+            return new Failed("The reference " + recipe.displayName() + " has no image for " + abi.displayName());
+        }
+        try {
+            progress.accept(BuildStep.CHECK_EMULATOR);
+            Spawn.Completed version = host.run(SHORT, List.of(tools.emulator().toString(), "-version"));
+            Optional<EmulatorVersion> found = version == null ? Optional.empty()
+                    : EmulatorVersion.find(version.output());
+            if (found.isEmpty()) return new Failed("The emulator's version could not be read");
+            if (found.get().compareTo(recipe.minEmulator()) < 0) {
+                return new Failed("The emulator is " + found.get() + "; the reference needs " + recipe.minEmulator()
+                        + " or newer");
+            }
+
+            progress.accept(BuildStep.INSTALL_IMAGE);
+            Result installed = install(image.get(), recipe, tools, host);
+            if (installed != null) return installed;
+
+            progress.accept(BuildStep.CREATE_AVD);
+            Path avd = avdFolder(tools.avdHome(), recipe);
+            // --force: the AVD is BotMaker's own, named for this recipe version, and a build always starts it afresh.
+            Spawn.Completed created = host.run(SHORT, List.of(tools.avdmanager().toString(), "create", "avd",
+                    "-n", recipe.avdName(), "-k", image.get().sdkPackage(), "-p", avd.toString(), "--force"));
+            if (created == null || !created.ok()) return new Failed("The AVD was not created: " + said(created));
+            Path config = avd.resolve("config.ini");
+            host.write(config, merged(host.read(config).orElse(""), AvdIni.lines(recipe, abi)));
+
+            progress.accept(BuildStep.COLD_BOOT);
+            Started emulator = host.start(List.of(tools.emulator().toString(), "-avd", recipe.avdName(), "-port",
+                    Integer.toString(tools.port()), "-no-snapshot-load", "-no-snapshot-save", "-no-boot-anim",
+                    "-no-window", "-no-audio", "-change-locale", recipe.locale(), "-timezone", recipe.timezone()));
+            try {
+                return booted(recipe, progress, tools, host, avd, emulator);
+            } finally {
+                try {
+                    host.run(SHORT, adb(tools, "emu", "kill"));
+                } catch (IOException notListed) {
+                    // ended below all the same
+                } finally {
+                    emulator.stop();
+                }
+            }
+        } catch (IOException e) {
+            return new Failed("The build stopped: " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Failed("The build was stopped");
+        }
+    }
+
+    /** The image at the recipe's revision, installed if missing; {@code null} when it is, else why not. */
+    private static Result install(SystemImage image, ReferenceDevice recipe, Tools tools, Host host)
+            throws IOException, InterruptedException {
+        OptionalInt revision = installedRevision(image, tools, host);
+        if (revision.isEmpty()) {
+            Spawn.Completed install = host.run(INSTALL, List.of(tools.sdkmanager().toString(),
+                    "--sdk_root=" + tools.sdk(), "--install", image.sdkPackage()));
+            if (install == null) return new Failed("Installing " + image.sdkPackage() + " took too long");
+            Optional<String> licence = licence(install.output());
+            if (licence.isPresent()) return new Licence(licence.get());
+            if (!install.ok()) return new Failed("sdkmanager refused " + image.sdkPackage() + ": " + said(install));
+            revision = installedRevision(image, tools, host);
+            if (revision.isEmpty()) return new Failed(image.sdkPackage() + " is not installed after sdkmanager ran");
+        }
+        if (revision.getAsInt() != image.revision()) {
+            return new Failed(image.sdkPackage() + " is revision " + revision.getAsInt() + "; the reference "
+                    + recipe.displayName() + " was made on revision " + image.revision()
+                    + ", so this image needs a new reference version");
+        }
+        return null;
+    }
+
+    private static OptionalInt installedRevision(SystemImage image, Tools tools, Host host)
+            throws IOException, InterruptedException {
+        Spawn.Completed listed = host.run(Duration.ofMinutes(2), List.of(tools.sdkmanager().toString(),
+                "--sdk_root=" + tools.sdk(), "--list_installed"));
+        return listed == null ? OptionalInt.empty() : revisionIn(listed.output(), image.sdkPackage());
+    }
+
+    /**
+     * {@code config.ini} as avdmanager wrote it ({@code existing}) with the recipe's {@code lines} in place of the same
+     * keys, and the recipe's other keys added: avdmanager's own (the data partition, the sensors) stay.
+     */
+    static String merged(String existing, List<String> lines) {
+        Map<String, String> keys = new LinkedHashMap<>();
+        for (String line : existing.split("\\R")) {
+            int eq = line.indexOf('=');
+            if (eq > 0) keys.put(line.substring(0, eq).strip(), line.substring(eq + 1).strip());
+        }
+        for (String line : lines) {
+            int eq = line.indexOf('=');
+            if (eq > 0) keys.put(line.substring(0, eq).strip(), line.substring(eq + 1).strip());
+        }
+        StringBuilder out = new StringBuilder();
+        keys.forEach((key, value) -> out.append(key).append('=').append(value).append('\n'));
+        return out.toString();
+    }
+
+    /** The revision {@code sdkmanager --list_installed} gives {@code sdkPackage}, its table's second column. */
+    static OptionalInt revisionIn(String listed, String sdkPackage) {
+        for (String line : listed.split("\\R")) {
+            String[] columns = line.split("\\|");
+            if (columns.length >= 2 && columns[0].strip().equals(sdkPackage)) {
+                Matcher number = Pattern.compile("\\d+").matcher(columns[1]);
+                if (number.find()) return OptionalInt.of(Integer.parseInt(number.group()));
+            }
+        }
+        return OptionalInt.empty();
+    }
+
+    /**
+     * The licence text {@code sdkmanager} asked the user to accept, when it did: with no answer on its input it
+     * prints the text, then {@code Accept? (y/N)}, and skips the package.
+     */
+    static Optional<String> licence(String output) {
+        int accept = output.indexOf("Accept? (y/N)");
+        if (accept < 0 && !output.contains("license is not accepted")
+                && !output.contains("licenses or those of the packages")) {
+            return Optional.empty();
+        }
+        int start = output.indexOf("License ");
+        if (start >= 0 && accept > start) return Optional.of(output.substring(start, accept).strip());
+        // Some versions print no terms, only that one is missing: say how to read and accept them.
+        return Optional.of("A licence of the Android SDK is not accepted yet. Read and accept it with "
+                + "\"sdkmanager --licenses\".\n\n" + output.strip());
+    }
+
+    /** From the running cold boot to the saved snapshot. */
+    private static Result booted(ReferenceDevice recipe, Consumer<BuildStep> progress, Tools tools, Host host,
+                                 Path avd, Started emulator) throws IOException, InterruptedException {
+        if (!waitForBoot(tools, host, emulator)) {
+            return new Failed(emulator.alive() ? "The emulator did not finish booting"
+                    : "The emulator stopped while booting");
+        }
+
+        progress.accept(BuildStep.APPLY_SETTINGS);
+        for (DeviceSetting setting : recipe.settings()) {
+            String own = OWN_COMMAND.get(setting.key());
+            String command = own != null ? own : "settings put " + setting.key().namespace().id() + " "
+                    + setting.key().name() + " " + setting.value();
+            Spawn.Completed done = host.run(SHORT, shell(tools, command));
+            if (done == null || !done.ok()) return new Failed("Setting " + setting.key() + " failed: " + said(done));
+        }
+        Result stillPlay = playStoreStaysStill(tools, host);
+        if (stillPlay != null) return stillPlay;
+
+        progress.accept(BuildStep.FIRST_RUN);
+        // No first-run prompt has been seen on this image yet; a prompt met later joins here, found by its words.
+        for (String command : List.of("input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard",
+                "input keyevent KEYCODE_HOME")) {
+            host.run(SHORT, shell(tools, command));
+        }
+
+        progress.accept(BuildStep.READ_BACK);
+        Spawn.Completed read = host.run(Duration.ofMinutes(1), shell(tools, Fingerprint.readScript(recipe)));
+        if (read == null || !read.ok()) return new Failed("The device's values were not read: " + said(read));
+        Fingerprint fingerprint;
+        try {
+            fingerprint = Fingerprint.parse(recipe, read.output());
+        } catch (IllegalArgumentException unread) {
+            return new Failed(unread.getMessage());
+        }
+        List<String> mismatches = fingerprint.mismatches(recipe);
+        if (!mismatches.isEmpty()) {
+            return new Failed("The device is not the reference: " + String.join("; ", mismatches));
+        }
+
+        progress.accept(BuildStep.SAVE_SNAPSHOT);
+        Spawn.Completed saved = host.run(Duration.ofMinutes(5), adb(tools, "emu", "avd", "snapshot", "save", SNAPSHOT));
+        if (saved == null || !saved.ok() || saved.output().lines().noneMatch(l -> l.strip().equals("OK"))
+                || saved.output().contains("KO")) {
+            return new Failed("The snapshot was not saved: " + said(saved));
+        }
+
+        progress.accept(BuildStep.WRITE_FINGERPRINT);
+        host.write(avd.resolve(FINGERPRINT_FILE), fingerprint.toJson());
+        return new Built(fingerprint);
+    }
+
+    /**
+     * Play's background data cut, so it updates nothing (WebView, Play services) behind the reference's back; Play
+     * itself still opens and installs what a person asks for.
+     */
+    private static Result playStoreStaysStill(Tools tools, Host host) throws IOException, InterruptedException {
+        Spawn.Completed listed = host.run(SHORT, shell(tools, "pm list packages -U " + PLAY_STORE));
+        Matcher uid = UID.matcher(listed == null ? "" : listed.output());
+        if (!uid.find()) return new Failed("Google Play's user id was not read: " + said(listed));
+        host.run(SHORT, shell(tools, "cmd netpolicy add restrict-background-blacklist " + uid.group(1)));
+        Spawn.Completed check = host.run(SHORT, shell(tools, "cmd netpolicy list restrict-background-blacklist"));
+        if (check == null || !Pattern.compile("\\b" + uid.group(1) + "\\b").matcher(check.output()).find()) {
+            return new Failed("Google Play's background data could not be cut: " + said(check));
+        }
+        return null;
+    }
+
+    /** Whether the device came up and Android finished booting before {@link #BOOT}. */
+    private static boolean waitForBoot(Tools tools, Host host, Started emulator)
+            throws IOException, InterruptedException {
+        long deadline = host.nanoTime() + BOOT.toNanos();
+        while (emulator.alive() && host.nanoTime() < deadline) {
+            Spawn.Completed booted = host.run(SHORT, shell(tools, "getprop sys.boot_completed"));
+            if (booted != null && booted.output().strip().equals("1")) return true;
+            host.pause(POLL);
+        }
+        return false;
+    }
+
+    private static List<String> adb(Tools tools, String... args) {
+        List<String> command = new ArrayList<>(List.of(tools.adb().toString(), "-s", tools.serial()));
+        command.addAll(List.of(args));
+        return command;
+    }
+
+    private static List<String> shell(Tools tools, String command) {
+        return adb(tools, "shell", command);
+    }
+
+    private static String said(Spawn.Completed done) {
+        if (done == null) return "it took too long";
+        String output = done.output().strip();
+        return output.isEmpty() ? "exit " + done.exitCode() : output.lines().reduce((a, b) -> b).orElse(output);
+    }
+}

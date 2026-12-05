@@ -55,6 +55,57 @@ public final class AndroidSdk {
         return Files.isRegularFile(command) ? Optional.of(command) : Optional.empty();
     }
 
+    /** The SDK's own adb, {@code <sdk>/platform-tools/adb}, when installed: the one its emulator speaks to. */
+    public static Optional<Path> adb() {
+        Os os = Os.current();
+        return home().map(sdk -> sdk.resolve("platform-tools").resolve(os.isWindows() ? "adb.exe" : "adb"))
+                .filter(Files::isRegularFile);
+    }
+
+    /** A command-line tool of the SDK, {@code <sdk>/cmdline-tools/latest/bin/<tool>}, when installed. */
+    public static Optional<Path> tool(Tool tool) {
+        return home().flatMap(sdk -> toolIn(sdk, tool, Os.current()));
+    }
+
+    /** {@code tool} under {@code sdk}, {@code .bat} on Windows, when it is a file. */
+    static Optional<Path> toolIn(Path sdk, Tool tool, Os os) {
+        if (tool == Tool.UNKNOWN) return Optional.empty();
+        Path command = sdk.resolve("cmdline-tools").resolve("latest").resolve("bin")
+                .resolve(os.isWindows() ? tool.id() + ".bat" : tool.id());
+        return Files.isRegularFile(command) ? Optional.of(command) : Optional.empty();
+    }
+
+    /** The SDK's command-line tools BotMaker runs. */
+    public enum Tool {
+        SDKMANAGER("sdkmanager", "SDK manager"),
+        AVDMANAGER("avdmanager", "AVD manager"),
+        UNKNOWN("unknown", "Unknown tool");
+
+        private final String id;
+        private final String displayName;
+
+        Tool(String id, String displayName) {
+            this.id = id;
+            this.displayName = displayName;
+        }
+
+        /** The command's name, {@code sdkmanager}. */
+        public String id() {
+            return id;
+        }
+
+        public String displayName() {
+            return displayName;
+        }
+
+        public static Tool fromId(String id) {
+            for (Tool tool : values()) {
+                if (tool != UNKNOWN && tool.id.equals(id)) return tool;
+            }
+            return UNKNOWN;
+        }
+    }
+
     /** The folder holding the virtual devices, as the emulator reads it. */
     public static Path avdHome() {
         return avdHome(System.getenv(), userHome());

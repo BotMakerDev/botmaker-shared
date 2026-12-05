@@ -115,6 +115,9 @@ public final class Spawn {
     public static Completed run(Duration timeout, Charset charset, List<String> command)
             throws IOException, InterruptedException {
         Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+        // Nothing is ever written to it: a child that asks (sdkmanager's "Accept? (y/N)") reads end of input and goes
+        // on with its default, rather than waiting on an open pipe until the timeout.
+        p.getOutputStream().close();
         // The drain has to run off this thread. Reading to EOF here would be correct for a child that exits and
         // useless for one that doesn't: EOF arrives only when the pipe closes, so the read outlasts the timeout
         // it is supposed to be bounded by, and the caller waits for the child anyway — the hang, relocated.
