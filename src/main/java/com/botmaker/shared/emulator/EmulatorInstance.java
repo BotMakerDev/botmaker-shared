@@ -3,6 +3,8 @@
 
 package com.botmaker.shared.emulator;
 
+import com.botmaker.shared.emulator.reference.ReferenceDevices;
+
 import java.util.List;
 
 /**
@@ -98,7 +100,7 @@ public record EmulatorInstance(PlatformId platformId, String name, AdbEndpoint a
 
     /**
      * The one-line caption a picker or a target chip shows — {@code "BlueStacks: Nougat64"}, or
-     * {@code "Android device: Pixel 7"} for a phone.
+     * {@code "Android device: Pixel 7"} for a phone, {@code "Reference device: android-34 v1"} for a reference AVD.
      *
      * <p>It is formed here rather than at each call site because those call sites had all hard-coded the word
      * <em>Emulator</em>, which was true of everything this stack could reach until a phone could be one.
@@ -106,6 +108,9 @@ public record EmulatorInstance(PlatformId platformId, String name, AdbEndpoint a
      * what a saved reference that knows only a name can honestly say instead.
      */
     public String caption() {
+        ReferenceDevices reference = platformId == PlatformId.AVD ? ReferenceDevices.byAvdName(name)
+                : ReferenceDevices.UNKNOWN;
+        if (reference != ReferenceDevices.UNKNOWN) return "Reference device: " + reference.recipe().displayName();
         return brand() + ": " + (name == null || name.isBlank() ? "(any)" : name);
     }
 

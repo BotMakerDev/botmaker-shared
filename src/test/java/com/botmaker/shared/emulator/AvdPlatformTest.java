@@ -78,6 +78,29 @@ class AvdPlatformTest {
         assertTrue(AvdPlatform.instance("Pixel_7", 5556, EmulatorState.STOPPED, EMULATOR, null).stopCommand().isEmpty());
     }
 
+    @Test
+    void aReferenceAvdIsItsOwnRowAndStartsReadOnly() {
+        EmulatorInstance reference = AvdPlatform.instance("BotMaker_android-34_v1", 5558, EmulatorState.STOPPED,
+                EMULATOR, ADB);
+
+        assertEquals("Reference device: android-34 v1", reference.caption());
+        assertTrue(reference.launchCommand().containsAll(List.of("-snapshot", "reference", "-read-only",
+                "-no-snapshot-save", "-grpc", "8558")), reference.launchCommand().toString());
+    }
+
+    @Test
+    void everyCopyOfAnAvdHasItsPort() {
+        List<List<String>> lines = List.of(
+                List.of("/sdk/emulator/emulator", "-avd", "Ref", "-port", "5554"),
+                List.of("/sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64", "-avd", "Ref", "-port", "5554"),
+                List.of("/sdk/emulator/emulator", "-avd", "Ref", "-port", "5556"),
+                List.of("/sdk/emulator/emulator", "-avd", "Other", "-port", "5558"));
+
+        assertEquals(Set.of(5554, 5556), AvdPlatform.portsOf(lines, "Ref"));
+        assertEquals(Set.of(), AvdPlatform.portsOf(lines, "Missing"));
+        assertEquals(Set.of(-1), AvdPlatform.portsOf(List.of(List.of("/sdk/emulator/emulator", "@Ref")), "Ref"));
+    }
+
     /** Where each runs: its process's port, else the serial that names it; a stopped one at a port nobody holds. */
     @Test
     void runningOnesWhereTheyRunStoppedOnesBesideThem() {

@@ -14,13 +14,26 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **Booting runs from the reference device** (2026-12-06): `emulator.reference.ReferenceBoot.boot(recipe, progress)`
+  starts a read-only copy of the snapshot (`-snapshot reference -read-only -no-snapshot-save`) on a console port of its
+  own, so several runs boot one AVD at once. It hands a copy over only when the emulator says it started from the
+  snapshot and the device holds the recipe's values and the versions it was built with; otherwise it stops the copy,
+  rebuilds the reference once (never while other copies run, and never twice when two runs find it so) and tries again,
+  and fails the run when that does not mend it. An emulator that dies while starting fails the run without a rebuild. It builds the reference first when this PC has none. `AvdPlatform` lists a reference AVD as *Reference
+  device: android-34 v1*, started read-only; `AvdPlatform.instance` is public, with `freePort(reserved)`,
+  `runningPorts(avd)` and `portFree(port)`; `CpuAbi.host()` is this PC's kind.
+- **The emulator's gRPC API** (2026-12-06): `emulator.EmulatorGrpc` talks to an emulator started with `-grpc <port>`
+  over loopback: a snapshot's state (`SnapshotState`) and saving one. Its stubs are generated at build time from AOSP's
+  `emulator_controller.proto`, `snapshot_service.proto` and `snapshot.proto` (Apache-2.0, `src/main/proto`), by
+  `protobuf-maven-plugin`; shared now depends on grpc-okhttp, grpc-protobuf and grpc-stub 1.86.0 and protobuf-java
+  3.25.9. `ReferenceBuild` saves its snapshot through it instead of the emulator's console.
 - **Building the reference device** (2026-12-06): `emulator.reference.ReferenceBuild.build(recipe, abi, progress)`
   installs the recipe's system image, creates its AVD, boots it cold, sets every recipe value, cuts Google Play's
   background data so nothing updates WebView or Play services, reads every value back and saves the snapshot
   `reference` with its `fingerprint.json`. It stops with the licence text when `sdkmanager` needs one accepted, and
   refuses an image of another revision or a device that reads back otherwise. `isBuilt` says whether this PC holds
   one. `Fingerprint` gains its read-back script, its parse and its JSON; `AndroidSdk` gains `adb()` and `tool(Tool)`,
-  `AvdPlatform` gains `freePort()`. Nothing calls it yet.
+  `AvdPlatform` gains `freePort(reserved)`. Nothing calls it yet.
 - **`Spawn.run` closes the child's input** (2026-12-06): a command that asks a question (sdkmanager's licence,
   avdmanager's hardware profile) reads end of input and takes its default, instead of waiting out the timeout.
 - **The reference device's recipe** (2026-12-06, spec `2026-12-05-reference-device-design.md`):

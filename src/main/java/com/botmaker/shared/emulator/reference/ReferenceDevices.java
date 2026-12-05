@@ -91,6 +91,12 @@ public enum ReferenceDevices {
         return recipe;
     }
 
+    /** The version whose AVD is named {@code avd} ({@code BotMaker_android-34_v1}); {@link #UNKNOWN} for any other AVD. */
+    public static ReferenceDevices byAvdName(String avd) {
+        return Arrays.stream(values()).filter(ref -> ref != UNKNOWN && ref.recipe.avdName().equals(avd))
+                .findFirst().orElse(UNKNOWN);
+    }
+
     /** The version named {@code id}; {@link #UNKNOWN} for one this build doesn't know, never a throw. */
     public static ReferenceDevices fromId(String id) {
         String wanted = id == null ? "" : id.strip().toLowerCase(Locale.ROOT);

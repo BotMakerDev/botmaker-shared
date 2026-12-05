@@ -1,0 +1,293 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.shared.emulator.reference;
+
+import com.botmaker.shared.Spawn;
+import com.botmaker.shared.emulator.EmulatorGrpc.SnapshotState;
+import com.botmaker.shared.emulator.EmulatorInstance;
+import com.botmaker.shared.emulator.EmulatorState;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.Set;
+import java.util.function.Consumer;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ReferenceBootTest {
+
+    private static final ReferenceDevice RECIPE = ReferenceDevices.ANDROID_34_V1.recipe();
+    private static final Path EMULATOR = Path.of("/sdk/emulator/emulator");
+    private static final Path ADB = Path.of("/sdk/platform-tools/adb");
+
+    @TempDir
+    Path home;
+    private final List<String> said = new ArrayList<>();
+
+    @BeforeEach
+    void built() throws Exception {
+        Path avd = ReferenceBuild.avdFolder(home, RECIPE);
+        Files.createDirectories(avd.resolve("snapshots").resolve(ReferenceBuild.SNAPSHOT));
+        Files.writeString(avd.resolve(ReferenceBuild.FINGERPRINT_FILE), clean().toJson());
+    }
+
+    @Test
+    void twoBootsTakeTwoPorts() {
+        FakeHost host = new FakeHost();
+        FakeFleet fleet = new FakeFleet(host);
+
+        EmulatorInstance first = boot(host, fleet).orElseThrow();
+        EmulatorInstance second = boot(host, fleet).orElseThrow();
+
+        assertEquals("emulator-5554", first.endpoint());
+        assertEquals("emulator-5556", second.endpoint());
+        assertEquals(EmulatorState.RUNNING, second.state());
+        assertEquals("Reference device: android-34 v1", second.caption());
+        assertEquals(2, host.started.size());
+        assertTrue(host.started.get(1).containsAll(List.of("-port", "5556", "-grpc", "8556")), host.started.toString());
+        assertTrue(host.started.stream().allMatch(c -> c.contains("-read-only") && c.contains("-no-snapshot-save")));
+        assertTrue(fleet.reserved.isEmpty(), "each port is released once its emulator is listed");
+        assertEquals(0, fleet.rebuilds);
+        assertFalse(host.ran("emu kill"), "a copy that is the reference keeps running");
+    }
+
+    @Test
+    void failedFingerprintRebuilds() {
+        FakeHost host = new FakeHost();
+        host.readBacks.add(ReferenceBuildTest.readBack(true));
+        FakeFleet fleet = new FakeFleet(host);
+
+        Optional<EmulatorInstance> booted = boot(host, fleet);
+
+        assertTrue(booted.isPresent(), said.toString());
+        assertEquals(1, fleet.rebuilds);
+        assertTrue(host.ran("-s emulator-5554 emu kill"), "the drifted copy is stopped before the rebuild");
+        assertTrue(said.stream().anyMatch(s -> s.contains("secure/ui_night_mode is 2")), said.toString());
+        assertEquals(2, host.started.size());
+    }
+
+    @Test
+    void anIncompatibleSnapshotRebuilds() {
+        FakeHost host = new FakeHost();
+        host.states.add(SnapshotState.INCOMPATIBLE);
+        FakeFleet fleet = new FakeFleet(host);
+
+        assertTrue(boot(host, fleet).isPresent(), said.toString());
+        assertEquals(1, fleet.rebuilds);
+        assertTrue(said.stream().anyMatch(s -> s.contains("made by another emulator")), said.toString());
+    }
+
+    @Test
+    void driftAfterTheRebuildFailsTheRun() {
+        FakeHost host = new FakeHost();
+        host.readBacks.add(ReferenceBuildTest.readBack(true));
+        host.readBacks.add(ReferenceBuildTest.readBack(true));
+        FakeFleet fleet = new FakeFleet(host);
+
+        assertTrue(boot(host, fleet).isEmpty());
+        assertEquals(1, fleet.rebuilds, "rebuilt once, never twice");
+        assertTrue(said.getLast().contains("still not itself after a rebuild"), said.getLast());
+        assertEquals(2, host.commands.stream().filter(c -> c.endsWith("emu kill")).count());
+    }
+
+    @Test
+    void noRebuildWhileOtherRunsUseIt() {
+        FakeHost host = new FakeHost();
+        host.readBacks.add(ReferenceBuildTest.readBack(true));
+        FakeFleet fleet = new FakeFleet(host);
+        fleet.others.add(5560);
+
+        assertTrue(boot(host, fleet).isEmpty());
+        assertEquals(0, fleet.rebuilds);
+        assertTrue(said.stream().anyMatch(s -> s.contains("other runs use it")), said.toString());
+    }
+
+    @Test
+    void aMissingReferenceIsBuiltFirst() throws Exception {
+        Files.delete(ReferenceBuild.avdFolder(home, RECIPE).resolve(ReferenceBuild.FINGERPRINT_FILE));
+        FakeHost host = new FakeHost();
+        FakeFleet fleet = new FakeFleet(host);
+        fleet.writes = () -> Files.writeString(ReferenceBuild.avdFolder(home, RECIPE)
+                .resolve(ReferenceBuild.FINGERPRINT_FILE), clean().toJson());
+
+        assertTrue(boot(host, fleet).isPresent(), said.toString());
+        assertEquals(1, fleet.rebuilds);
+    }
+
+    @Test
+    void anUnansweringGrpcFailsWithoutRebuild() {
+        FakeHost host = new FakeHost();
+        host.states.add(SnapshotState.UNREACHABLE);
+        FakeFleet fleet = new FakeFleet(host);
+
+        assertTrue(boot(host, fleet).isEmpty());
+        assertEquals(0, fleet.rebuilds);
+        assertTrue(said.getLast().contains("gRPC did not answer on port 8554"), said.getLast());
+    }
+
+    @Test
+    void aDyingEmulatorFailsWithoutRebuild() {
+        FakeHost host = new FakeHost();
+        host.alive = false;
+        FakeFleet fleet = new FakeFleet(host);
+
+        assertTrue(boot(host, fleet).isEmpty());
+        assertEquals(0, fleet.rebuilds, "no KVM or a taken port is no reason to wipe the reference");
+        assertTrue(said.getLast().contains("stopped while starting"), said.getLast());
+        assertTrue(host.ran("emu kill"));
+    }
+
+    @Test
+    void bootCommandIsReadOnly() {
+        List<String> command = ReferenceBoot.command(EMULATOR, RECIPE, 5556);
+
+        assertEquals(List.of(EMULATOR.toString(), "-avd", "BotMaker_android-34_v1", "-port", "5556", "-grpc", "8556",
+                "-snapshot", "reference", "-read-only", "-no-snapshot-save", "-no-boot-anim", "-no-audio"), command);
+        assertFalse(command.contains("-no-snapshot-load") || command.contains("-wipe-data"));
+    }
+
+    private Optional<EmulatorInstance> boot(FakeHost host, FakeFleet fleet) {
+        return ReferenceBoot.boot(RECIPE, said::add, EMULATOR, ADB, home, host, fleet);
+    }
+
+    private static Fingerprint clean() {
+        return Fingerprint.parse(RECIPE, ReferenceBuildTest.readBack(false));
+    }
+
+    /** The PC's other emulators: running copies, ports handed out, the rebuild. */
+    private static final class FakeFleet implements ReferenceBoot.Fleet {
+        final FakeHost host;
+        final Set<Integer> reserved = new HashSet<>();
+        final Set<Integer> others = new HashSet<>();
+        int rebuilds;
+        Write writes = () -> {};
+
+        FakeFleet(FakeHost host) {
+            this.host = host;
+        }
+
+        @Override
+        public OptionalInt reservePort() {
+            for (int port = 5554; port <= 5584; port += 2) {
+                if (!reserved.contains(port) && !host.listed.contains(port) && !others.contains(port)) {
+                    reserved.add(port);
+                    return OptionalInt.of(port);
+                }
+            }
+            return OptionalInt.empty();
+        }
+
+        @Override
+        public void release(int port) {
+            reserved.remove(port);
+        }
+
+        @Override
+        public Set<Integer> running(String avd) {
+            return others;
+        }
+
+        @Override
+        public ReferenceBuild.Result rebuild(ReferenceDevice recipe, Consumer<String> progress) {
+            rebuilds++;
+            try {
+                writes.run();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+            return new ReferenceBuild.Built(clean());
+        }
+
+        interface Write {
+            void run() throws Exception;
+        }
+    }
+
+    /** One emulator per start: boots at once, lists its snapshot as each test says, reads back as each test says. */
+    private final class FakeHost implements ReferenceBuild.Host {
+        final List<String> commands = new ArrayList<>();
+        final List<List<String>> started = new ArrayList<>();
+        /** The console ports whose emulator runs: listed by the adb server, so no longer free. */
+        final Set<Integer> listed = new HashSet<>();
+        final Deque<String> readBacks = new ArrayDeque<>();
+        final Deque<SnapshotState> states = new ArrayDeque<>();
+        boolean alive = true;
+
+        @Override
+        public Spawn.Completed run(Duration timeout, List<String> command) {
+            String line = String.join(" ", command);
+            commands.add(line);
+            String out = "";
+            if (line.contains("getprop sys.boot_completed")) out = alive ? "1" : "";
+            else if (line.contains("@@size")) {
+                out = readBacks.isEmpty() ? ReferenceBuildTest.readBack(false) : readBacks.removeFirst();
+            } else if (line.endsWith("emu kill")) {
+                listed.remove(Integer.parseInt(line.replaceAll(".*emulator-(\\d+).*", "$1")));
+            }
+            return new Spawn.Completed(0, out);
+        }
+
+        @Override
+        public ReferenceBuild.Started start(List<String> command) {
+            commands.add(String.join(" ", command));
+            started.add(command);
+            listed.add(Integer.parseInt(command.get(command.indexOf("-port") + 1)));
+            return new ReferenceBuild.Started() {
+                @Override
+                public boolean alive() {
+                    return alive;
+                }
+
+                @Override
+                public void stop() {}
+            };
+        }
+
+        @Override
+        public void write(Path file, String text) {
+            throw new AssertionError("a boot writes nothing");
+        }
+
+        @Override
+        public Optional<String> read(Path file) throws IOException {
+            return Files.isRegularFile(file) ? Optional.of(Files.readString(file)) : Optional.empty();
+        }
+
+        @Override
+        public long nanoTime() {
+            return System.nanoTime();
+        }
+
+        @Override
+        public void pause(Duration duration) {}
+
+        @Override
+        public SnapshotState snapshot(int grpcPort, String id) {
+            return states.isEmpty() ? SnapshotState.LOADED : states.removeFirst();
+        }
+
+        @Override
+        public boolean save(int grpcPort, String id) {
+            throw new AssertionError("a boot saves nothing");
+        }
+
+        boolean ran(String part) {
+            return commands.stream().anyMatch(c -> c.contains(part));
+        }
+    }
+}

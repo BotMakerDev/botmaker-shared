@@ -35,6 +35,9 @@
         <!-- Tests tagged @Tag("slow") start a real browser (web/): left out by default, run by
              -Dgroups=slow -Dsurefire.excludedGroups= -->
         <surefire.excludedGroups>slow</surefire.excludedGroups>
+        <!-- The emulator's gRPC API: grpc-java and the protobuf runtime it is built against, protoc at the same. -->
+        <grpc.version>1.86.0</grpc.version>
+        <protobuf.version>3.25.9</protobuf.version>
     </properties>
 
     <!-- botmaker-runlog is shared's first dependency served only by JitPack: without this repository, JitPack's
@@ -124,6 +127,34 @@
           (SimpleRobotRulesParser). Apache-2.0. It brings commons-io and slf4j-api, no slf4j provider: nothing in
           it starts or logs by itself.
         -->
+        <!--
+          The Android emulator's own API (com.botmaker.shared.emulator.reference, 2026-12-06, the user's call): its
+          snapshots and VM state over gRPC on localhost, never console text. Stubs are generated from AOSP's protos
+          (src/main/proto, Apache-2.0) at build time. OkHttp rather than Netty: a plaintext loopback channel needs
+          nothing more, at a tenth of the size. Each version is the other's: grpc ${grpc.version} names protobuf-java
+          ${protobuf.version}.
+        -->
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-okhttp</artifactId>
+            <version>${grpc.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-protobuf</artifactId>
+            <version>${grpc.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-stub</artifactId>
+            <version>${grpc.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.google.protobuf</groupId>
+            <artifactId>protobuf-java</artifactId>
+            <version>${protobuf.version}</version>
+        </dependency>
+
         <dependency>
             <groupId>com.github.crawler-commons</groupId>
             <artifactId>crawler-commons</artifactId>
@@ -165,6 +196,31 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
                 <version>3.11.0</version>
+            </plugin>
+            <!-- The emulator's gRPC stubs from src/main/proto: protoc and grpc-java's plugin, fetched from Central. -->
+            <plugin>
+                <groupId>io.github.ascopes</groupId>
+                <artifactId>protobuf-maven-plugin</artifactId>
+                <version>5.1.13</version>
+                <configuration>
+                    <protoc kind="binary-maven">
+                        <version>${protobuf.version}</version>
+                    </protoc>
+                    <plugins>
+                        <plugin kind="binary-maven">
+                            <groupId>io.grpc</groupId>
+                            <artifactId>protoc-gen-grpc-java</artifactId>
+                            <version>${grpc.version}</version>
+                        </plugin>
+                    </plugins>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>generate</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
             <!-- Surefire 3.x for JUnit 5 (Jupiter) test discovery. -->
             <plugin>

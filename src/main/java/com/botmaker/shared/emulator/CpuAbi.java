@@ -44,6 +44,20 @@ public enum CpuAbi {
         return this == ANY || this == device;
     }
 
+    /** This PC's kind, the one its emulator runs at full speed: from {@code os.arch}; {@link #UNKNOWN} for another. */
+    public static CpuAbi host() {
+        return ofArch(System.getProperty("os.arch", ""));
+    }
+
+    /** The kind Java's {@code os.arch} names: {@code amd64} and {@code x86_64}, {@code aarch64} and {@code arm64}. */
+    static CpuAbi ofArch(String arch) {
+        return switch (arch.strip().toLowerCase(Locale.ROOT)) {
+            case "amd64", "x86_64" -> X86_64;
+            case "aarch64", "arm64" -> ARM64_V8A;
+            default -> UNKNOWN;
+        };
+    }
+
     /** The kind Android names {@code id}; blank is {@link #ANY}, any other unknown name {@link #UNKNOWN}, never a throw. */
     public static CpuAbi fromId(String id) {
         if (id == null || id.isBlank()) return ANY;

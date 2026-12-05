@@ -3,6 +3,8 @@
 
 package com.botmaker.shared.emulator;
 
+import com.botmaker.shared.emulator.reference.ReferenceBoot;
+import com.botmaker.shared.emulator.reference.ReferenceDevices;
 import com.botmaker.shared.platform.Os;
 
 import java.io.File;
@@ -156,10 +158,11 @@ public final class AvdPlatform implements EmulatorPlatform {
 
     /**
      * One console port to start an emulator on now: the lowest even one no listed emulator holds, where both it and
-     * its adbd's port are free. Empty when the range is full.
+     * its adbd's port are free, and not {@code reserved}: one this process handed out whose emulator is not listed yet.
+     * Empty when the range is full.
      */
-    public static OptionalInt freePort() {
-        Set<Integer> taken = new HashSet<>();
+    public static OptionalInt freePort(Set<Integer> reserved) {
+        Set<Integer> taken = new HashSet<>(reserved);
         for (AdbTools.ServerDevice device : AdbTools.devices()) {
             int port = serialPort(device.serial());
             if (port > 0) taken.add(port);
@@ -224,10 +227,35 @@ public final class AvdPlatform implements EmulatorPlatform {
         return List.copyOf(instances);
     }
 
-    /** One AVD on {@code port}: started there by {@code emulator}, stopped by {@code adb}; no command for a null one. */
-    static EmulatorInstance instance(String avd, int port, EmulatorState state, Path emulator, Path adb) {
+    /**
+     * The console ports of every emulator process running {@code avd} now, {@code -1} for one that passed none: a
+     * reference AVD runs as several read-only copies at once. Empty when none runs.
+     */
+    public static Set<Integer> runningPorts(String avd) {
+        return portsOf(emulatorCommandLines(), avd);
+    }
+
+    /** The ports {@code commandLines} run {@code avd} on, as {@link #runningByArgs} reads each line. */
+    static Set<Integer> portsOf(List<List<String>> commandLines, String avd) {
+        Set<Integer> ports = new HashSet<>();
+        for (List<String> line : commandLines) {
+            Map<String, Integer> one = runningByArgs(List.of(line));
+            if (one.containsKey(avd)) ports.add(one.get(avd));
+        }
+        // The launcher and its qemu child both name it: a copy with a port is not also a copy without one.
+        if (ports.size() > 1) ports.remove(-1);
+        return Set.copyOf(ports);
+    }
+
+    /**
+     * One AVD on {@code port}: started there by {@code emulator}, stopped by {@code adb}; no command for a null one. A
+     * reference AVD starts as a read-only copy of its snapshot ({@link ReferenceBoot#command}).
+     */
+    public static EmulatorInstance instance(String avd, int port, EmulatorState state, Path emulator, Path adb) {
         String serial = SERIAL_PREFIX + port;
+        ReferenceDevices reference = ReferenceDevices.byAvdName(avd);
         List<String> launch = emulator == null ? List.of()
+                : reference != ReferenceDevices.UNKNOWN ? ReferenceBoot.command(emulator, reference.recipe(), port)
                 : List.of(emulator.toString(), "-avd", avd, "-port", Integer.toString(port));
         List<String> stop = adb == null ? List.of() : List.of(adb.toString(), "-s", serial, "emu", "kill");
         return new EmulatorInstance(PLATFORM_ID, avd, new AdbEndpoint.Server(serial), launch, stop, state);
@@ -294,6 +322,10 @@ public final class AvdPlatform implements EmulatorPlatform {
      * Whether nothing listens on {@code port} of loopback: a connection is refused. Never a bind: a scan holding an
      * emulator's port even for a moment could fail its start, and the adb server probes these ports.
      */
+    public static boolean portFree(int port) {
+        return free(port);
+    }
+
     private static boolean free(int port) {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), PROBE_MS);

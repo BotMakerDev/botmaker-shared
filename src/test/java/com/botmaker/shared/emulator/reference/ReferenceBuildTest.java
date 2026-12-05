@@ -5,6 +5,7 @@ package com.botmaker.shared.emulator.reference;
 
 import com.botmaker.shared.Spawn;
 import com.botmaker.shared.emulator.CpuAbi;
+import com.botmaker.shared.emulator.EmulatorGrpc;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -42,13 +43,15 @@ class ReferenceBuildTest {
                 BuildStep.COLD_BOOT, BuildStep.APPLY_SETTINGS, BuildStep.FIRST_RUN, BuildStep.READ_BACK,
                 BuildStep.SAVE_SNAPSHOT, BuildStep.WRITE_FINGERPRINT), steps);
         assertTrue(host.ran("avdmanager create avd -n BotMaker_android-34_v1 -k " + PACKAGE));
-        assertTrue(host.ran("emulator -avd BotMaker_android-34_v1 -port 5560 -no-snapshot-load"));
+        assertTrue(host.ran("emulator -avd BotMaker_android-34_v1 -port 5560 -grpc 8560 -no-snapshot-load"));
         assertTrue(host.ran("shell settings put global window_animation_scale 0"));
         assertTrue(host.ran("shell cmd uimode night no"));
         assertTrue(host.ran("enable-exclusive --category com.android.internal.systemui.navbar.threebutton"));
         assertFalse(host.ran("settings put secure ui_night_mode"), "the theme is set by uimode, never written");
         assertTrue(host.ran("restrict-background-blacklist 10123"));
-        assertTrue(host.ran("emu avd snapshot save reference"));
+        assertTrue(host.ran("grpc 8560 save reference"), "saved through the emulator's gRPC, never its console");
+        assertTrue(host.ran("-grpc 8560"));
+        assertFalse(host.ran("emu avd snapshot"));
         assertTrue(host.ran("emu kill"));
         assertTrue(host.ran("-no-snapshot-save"), "the cold boot saves no quick-boot snapshot of its own");
         assertTrue(host.stopped);
@@ -58,7 +61,7 @@ class ReferenceBuildTest {
         assertTrue(config.contains("disk.dataPartition.size=6G"), "avdmanager's own keys stay");
         String json = host.written.get(avd.resolve(ReferenceBuild.FINGERPRINT_FILE));
         assertEquals(((ReferenceBuild.Built) result).fingerprint(), Fingerprint.fromJson(json).orElseThrow());
-        assertTrue(host.order("create avd", "-no-snapshot-load", "settings put", "snapshot save"));
+        assertTrue(host.order("create avd", "-no-snapshot-load", "settings put", "save reference"));
     }
 
     @Test
@@ -93,7 +96,7 @@ class ReferenceBuildTest {
 
         String reason = assertInstanceOf(ReferenceBuild.Failed.class, result).reason();
         assertTrue(reason.contains("secure/ui_night_mode is 2"), reason);
-        assertFalse(host.ran("snapshot save"));
+        assertFalse(host.ran("save reference"));
         assertTrue(host.written.keySet().stream().noneMatch(p -> p.endsWith(ReferenceBuild.FINGERPRINT_FILE)));
         assertTrue(host.ran("emu kill"), "the emulator is stopped however the build ends");
     }
@@ -154,11 +157,11 @@ class ReferenceBuildTest {
     private ReferenceBuild.Tools tools() {
         Path sdk = home.resolve("sdk");
         return new ReferenceBuild.Tools(sdk, sdk.resolve("sdkmanager"), sdk.resolve("avdmanager"),
-                sdk.resolve("emulator"), sdk.resolve("adb"), home, 5560);
+                sdk.resolve("emulator"), sdk.resolve("adb"), home, 5560, 8560);
     }
 
     /** What the read-back script prints on a device holding the recipe; dark when {@code dark}. */
-    private static String readBack(boolean dark) {
+    static String readBack(boolean dark) {
         StringBuilder out = new StringBuilder();
         out.append("@@size\nPhysical size: 1080x1920\n@@density\nPhysical density: 420\n");
         out.append("@@locale\nen-US\n\n@@timezone\nUTC\n");
@@ -203,7 +206,6 @@ class ReferenceBuildTest {
             else if (line.contains("pm list packages -U")) out = "package:com.android.vending uid:10123";
             else if (line.contains("netpolicy list")) out = "Restrict background denylisted UIDs: 10123";
             else if (line.contains("@@size")) out = readBack;
-            else if (line.contains("snapshot save")) out = "OK";
             return new Spawn.Completed(0, out);
         }
 
@@ -241,6 +243,17 @@ class ReferenceBuildTest {
 
         @Override
         public void pause(Duration duration) {}
+
+        @Override
+        public EmulatorGrpc.SnapshotState snapshot(int grpcPort, String id) {
+            return EmulatorGrpc.SnapshotState.MISSING;
+        }
+
+        @Override
+        public boolean save(int grpcPort, String id) {
+            commands.add("grpc " + grpcPort + " save " + id);
+            return true;
+        }
 
         boolean ran(String part) {
             return commands.stream().anyMatch(c -> c.contains(part));

@@ -5,8 +5,9 @@ package com.botmaker.shared.emulator.reference;
 
 import com.botmaker.shared.Spawn;
 import com.botmaker.shared.emulator.AndroidSdk;
-import com.botmaker.shared.emulator.AvdPlatform;
 import com.botmaker.shared.emulator.CpuAbi;
+import com.botmaker.shared.emulator.EmulatorGrpc;
+import com.botmaker.shared.emulator.EmulatorGrpc.SnapshotState;
 import com.botmaker.shared.emulator.reference.DeviceSetting.Key;
 import com.botmaker.shared.emulator.reference.DeviceSetting.Namespace;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.EmulatorVersion;
@@ -105,15 +106,21 @@ public final class ReferenceBuild {
         // The SDK's own adb only: another one (a distribution's /usr/bin/adb) restarts the server and breaks capture.
         Optional<Path> adb = AndroidSdk.adb();
         if (adb.isEmpty()) return new Failed("The Android SDK's platform-tools are not installed");
-        OptionalInt port = AvdPlatform.freePort();
+        // Reserved as a boot's is, gRPC port and all: a copy booting meanwhile must not be handed the same one.
+        OptionalInt port = ReferenceBoot.Fleet.REAL.reservePort();
         if (port.isEmpty()) return new Failed("No free emulator port");
-        Tools tools = new Tools(sdk.get(), sdkmanager.get(), avdmanager.get(), emulator.get(), adb.get(),
-                AndroidSdk.avdHome(), port.getAsInt());
-        return build(recipe, abi, progress, tools, Host.REAL);
+        try {
+            Tools tools = new Tools(sdk.get(), sdkmanager.get(), avdmanager.get(), emulator.get(), adb.get(),
+                    AndroidSdk.avdHome(), port.getAsInt(), EmulatorGrpc.portFor(port.getAsInt()));
+            return build(recipe, abi, progress, tools, Host.REAL);
+        } finally {
+            ReferenceBoot.Fleet.REAL.release(port.getAsInt());
+        }
     }
 
-    /** Where each command is, and the console port the build's emulator takes. */
-    record Tools(Path sdk, Path sdkmanager, Path avdmanager, Path emulator, Path adb, Path avdHome, int port) {
+    /** Where each command is, and the console and gRPC ports the build's emulator takes. */
+    record Tools(Path sdk, Path sdkmanager, Path avdmanager, Path emulator, Path adb, Path avdHome, int port,
+                 int grpcPort) {
         String serial() {
             return "emulator-" + port;
         }
@@ -136,6 +143,12 @@ public final class ReferenceBuild {
         long nanoTime();
 
         void pause(Duration duration) throws InterruptedException;
+
+        /** How the snapshot {@code id} stands in the emulator whose gRPC answers on {@code grpcPort}. */
+        SnapshotState snapshot(int grpcPort, String id);
+
+        /** Saves that emulator's running device as the snapshot {@code id}; whether it did. */
+        boolean save(int grpcPort, String id);
 
         Host REAL = new Host() {
             @Override
@@ -183,6 +196,20 @@ public final class ReferenceBuild {
             public void pause(Duration duration) throws InterruptedException {
                 Thread.sleep(duration);
             }
+
+            @Override
+            public SnapshotState snapshot(int grpcPort, String id) {
+                try (EmulatorGrpc grpc = EmulatorGrpc.open(grpcPort)) {
+                    return grpc.snapshot(id);
+                }
+            }
+
+            @Override
+            public boolean save(int grpcPort, String id) {
+                try (EmulatorGrpc grpc = EmulatorGrpc.open(grpcPort)) {
+                    return grpc.save(id);
+                }
+            }
         };
     }
 
@@ -226,18 +253,12 @@ public final class ReferenceBuild {
 
             progress.accept(BuildStep.COLD_BOOT);
             Started emulator = host.start(List.of(tools.emulator().toString(), "-avd", recipe.avdName(), "-port",
-                    Integer.toString(tools.port()), "-no-snapshot-load", "-no-snapshot-save", "-no-boot-anim",
+                    Integer.toString(tools.port()), "-grpc", Integer.toString(tools.grpcPort()), "-no-snapshot-load", "-no-snapshot-save", "-no-boot-anim",
                     "-no-window", "-no-audio", "-change-locale", recipe.locale(), "-timezone", recipe.timezone()));
             try {
                 return booted(recipe, progress, tools, host, avd, emulator);
             } finally {
-                try {
-                    host.run(SHORT, adb(tools, "emu", "kill"));
-                } catch (IOException notListed) {
-                    // ended below all the same
-                } finally {
-                    emulator.stop();
-                }
+                kill(tools, host, emulator);
             }
         } catch (IOException e) {
             return new Failed("The build stopped: " + e.getMessage());
@@ -327,7 +348,7 @@ public final class ReferenceBuild {
     /** From the running cold boot to the saved snapshot. */
     private static Result booted(ReferenceDevice recipe, Consumer<BuildStep> progress, Tools tools, Host host,
                                  Path avd, Started emulator) throws IOException, InterruptedException {
-        if (!waitForBoot(tools, host, emulator)) {
+        if (!waitForBoot(tools, host, emulator, BOOT)) {
             return new Failed(emulator.alive() ? "The emulator did not finish booting"
                     : "The emulator stopped while booting");
         }
@@ -365,11 +386,7 @@ public final class ReferenceBuild {
         }
 
         progress.accept(BuildStep.SAVE_SNAPSHOT);
-        Spawn.Completed saved = host.run(Duration.ofMinutes(5), adb(tools, "emu", "avd", "snapshot", "save", SNAPSHOT));
-        if (saved == null || !saved.ok() || saved.output().lines().noneMatch(l -> l.strip().equals("OK"))
-                || saved.output().contains("KO")) {
-            return new Failed("The snapshot was not saved: " + said(saved));
-        }
+        if (!host.save(tools.grpcPort(), SNAPSHOT)) return new Failed("The emulator did not save the snapshot");
 
         progress.accept(BuildStep.WRITE_FINGERPRINT);
         host.write(avd.resolve(FINGERPRINT_FILE), fingerprint.toJson());
@@ -392,10 +409,10 @@ public final class ReferenceBuild {
         return null;
     }
 
-    /** Whether the device came up and Android finished booting before {@link #BOOT}. */
-    private static boolean waitForBoot(Tools tools, Host host, Started emulator)
+    /** Whether the device came up and Android finished booting within {@code within}, its process alive throughout. */
+    static boolean waitForBoot(Tools tools, Host host, Started emulator, Duration within)
             throws IOException, InterruptedException {
-        long deadline = host.nanoTime() + BOOT.toNanos();
+        long deadline = host.nanoTime() + within.toNanos();
         while (emulator.alive() && host.nanoTime() < deadline) {
             Spawn.Completed booted = host.run(SHORT, shell(tools, "getprop sys.boot_completed"));
             if (booted != null && booted.output().strip().equals("1")) return true;
@@ -404,17 +421,28 @@ public final class ReferenceBuild {
         return false;
     }
 
-    private static List<String> adb(Tools tools, String... args) {
+    /** Ends {@code emulator}: {@code emu kill}, then its whole process tree once it has had its while. */
+    static void kill(Tools tools, Host host, Started emulator) throws InterruptedException {
+        try {
+            host.run(SHORT, adb(tools, "emu", "kill"));
+        } catch (IOException notListed) {
+            // ended below all the same
+        } finally {
+            emulator.stop();
+        }
+    }
+
+    static List<String> adb(Tools tools, String... args) {
         List<String> command = new ArrayList<>(List.of(tools.adb().toString(), "-s", tools.serial()));
         command.addAll(List.of(args));
         return command;
     }
 
-    private static List<String> shell(Tools tools, String command) {
+    static List<String> shell(Tools tools, String command) {
         return adb(tools, "shell", command);
     }
 
-    private static String said(Spawn.Completed done) {
+    static String said(Spawn.Completed done) {
         if (done == null) return "it took too long";
         String output = done.output().strip();
         return output.isEmpty() ? "exit " + done.exitCode() : output.lines().reduce((a, b) -> b).orElse(output);
