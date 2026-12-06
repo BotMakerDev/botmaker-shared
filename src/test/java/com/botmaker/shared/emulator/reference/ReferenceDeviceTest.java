@@ -82,6 +82,18 @@ class ReferenceDeviceTest {
         assertEquals(Gpu.UNKNOWN, Gpu.fromId("vulkan"));
     }
 
+    /** A new bot is given the newest version not deprecated; with every version deprecated, none is offered. */
+    @Test
+    void deprecatedVersionIsNotOffered() {
+        assertEquals(ReferenceDevices.ANDROID_34_V1, ReferenceDevices.newest());
+        assertEquals(ReferenceDevices.ANDROID_34_V1,
+                ReferenceDevices.newestOf(List.of(ReferenceDevices.ANDROID_34_V1), ref -> false));
+        assertEquals(ReferenceDevices.UNKNOWN,
+                ReferenceDevices.newestOf(List.of(ReferenceDevices.ANDROID_34_V1), ref -> true));
+        assertEquals(ReferenceDevices.UNKNOWN,
+                ReferenceDevices.newestOf(List.of(ReferenceDevices.UNKNOWN), ref -> false));
+    }
+
     @Test
     void v1PinsEmulatorBuild16740729() {
         EmulatorBuild pinned = V1.emulator();

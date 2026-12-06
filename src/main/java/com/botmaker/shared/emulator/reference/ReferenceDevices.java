@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 import static com.botmaker.shared.emulator.reference.DeviceSetting.Namespace.GLOBAL;
 import static com.botmaker.shared.emulator.reference.DeviceSetting.Namespace.SECURE;
@@ -83,8 +84,19 @@ public enum ReferenceDevices {
     private final String id;
     private final String displayName;
     private final ReferenceDevice recipe;
+    private final boolean deprecated;
 
+    /** A version offered to new bots. */
     ReferenceDevices(String id, String displayName, ReferenceDevice recipe) {
+        this(id, displayName, recipe, false);
+    }
+
+    /**
+     * {@code deprecated}: retired from the offer (spec {@code 2026-12-06-reference-versions-design.md}, retiring a
+     * version), so a new bot is never given it, while a bot naming it still runs on it until it is removed.
+     */
+    ReferenceDevices(String id, String displayName, ReferenceDevice recipe, boolean deprecated) {
+        this.deprecated = deprecated;
         this.id = id;
         this.displayName = displayName;
         this.recipe = recipe;
@@ -114,6 +126,25 @@ public enum ReferenceDevices {
                 .flatMap(ref -> Arrays.stream(Gpu.values()).filter(gpu -> gpu != Gpu.UNKNOWN)
                         .map(gpu -> ref.recipe.drawnBy(gpu)))
                 .filter(recipe -> recipe.avdName().equals(avd)).findFirst();
+    }
+
+    /** Whether this version is retired from the offer: a new bot is never given it. */
+    public boolean deprecated() {
+        return deprecated;
+    }
+
+    /**
+     * The version a new bot is given, and the one Studio offers to try a bot's map on: the newest not deprecated.
+     * Constants are declared oldest first.
+     */
+    public static ReferenceDevices newest() {
+        return newestOf(List.of(values()), ReferenceDevices::deprecated);
+    }
+
+    /** The last of {@code versions}, oldest first, that is not {@code deprecated}; {@link #UNKNOWN} when none is. */
+    static ReferenceDevices newestOf(List<ReferenceDevices> versions, Predicate<ReferenceDevices> deprecated) {
+        return versions.reversed().stream().filter(ref -> ref != UNKNOWN && !deprecated.test(ref))
+                .findFirst().orElse(UNKNOWN);
     }
 
     /** The version named {@code id}; {@link #UNKNOWN} for one this build doesn't know, never a throw. */

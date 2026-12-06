@@ -14,6 +14,9 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A reference version can be retired from the offer** (2026-12-06): `ReferenceDevices.deprecated()` marks a
+  version a new bot is never given, while a bot naming it still runs on it, and `ReferenceDevices.newest()` answers
+  the newest version not deprecated (constants are declared oldest first), `UNKNOWN` when none is offered.
 - **A reference drawn by the graphics card is an AVD of its own** (2026-12-06): `ReferenceDevice.drawnBy(Gpu)` gives
   the recipe drawn in another GPU mode, and its `avdName()` says so (`BotMaker_android-34_v1_fast` for `Gpu.HOST`),
   with its own snapshot, fingerprint and game layers, since a snapshot holds the mode it was saved with.
