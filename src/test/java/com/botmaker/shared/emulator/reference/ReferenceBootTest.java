@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -32,7 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ReferenceBootTest {
 
     private static final ReferenceDevice RECIPE = ReferenceDevices.ANDROID_34_V1.recipe();
-    private static final Path EMULATOR = Path.of("/sdk/emulator/emulator");
+    private static final Path SDK = Path.of("/sdk");
+    /** The pinned build in BotMaker's cache, never the SDK's {@code emulator/emulator}. */
+    private static final Path EMULATOR = Path.of("/cache/emulator/16740729/emulator/emulator");
     private static final Path ADB = Path.of("/sdk/platform-tools/adb");
 
     @TempDir
@@ -154,11 +157,23 @@ class ReferenceBootTest {
 
     @Test
     void bootCommandIsReadOnly() {
-        List<String> command = ReferenceBoot.command(EMULATOR, RECIPE, 5556);
+        List<String> command = ReferenceBoot.command(EMULATOR, RECIPE, ReferenceBuild.SNAPSHOT, 5556);
 
         assertEquals(List.of(EMULATOR.toString(), "-avd", "BotMaker_android-34_v1", "-port", "5556", "-grpc", "8556",
                 "-snapshot", "reference", "-read-only", "-no-snapshot-save", "-no-boot-anim", "-no-audio"), command);
         assertFalse(command.contains("-no-snapshot-load") || command.contains("-wipe-data"));
+    }
+
+    /** A copy starts on the recipe's pinned build in the cache, told where the SDK and the AVDs are. */
+    @Test
+    void bootStartsThePinnedBinary() {
+        FakeHost host = new FakeHost();
+
+        assertTrue(boot(host, new FakeFleet(host)).isPresent(), said.toString());
+
+        assertEquals(EMULATOR.toString(), host.started.getFirst().getFirst());
+        assertEquals(Map.of("ANDROID_HOME", SDK.toString(), "ANDROID_SDK_ROOT", SDK.toString(),
+                "ANDROID_AVD_HOME", home.toString()), host.envs.getFirst());
     }
 
     /** A run dealt a game boots its layer, read-only like the reference; a layer this PC lacks is refused, not booted. */
@@ -168,12 +183,12 @@ class ReferenceBootTest {
         FakeHost host = new FakeHost();
         FakeFleet fleet = new FakeFleet(host);
 
-        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, EMULATOR, ADB, home, host, fleet).isEmpty());
+        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, SDK, EMULATOR, ADB, home, host, fleet).isEmpty());
         assertTrue(said.getLast().contains("has no layer " + layer), said.getLast());
         assertTrue(host.started.isEmpty());
 
         Files.createDirectories(ReferenceBoot.snapshotFolder(home, RECIPE, layer));
-        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, EMULATOR, ADB, home, host, fleet).isPresent(),
+        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, SDK, EMULATOR, ADB, home, host, fleet).isPresent(),
                 said.toString());
         List<String> command = host.started.getLast();
         assertEquals(layer, command.get(command.indexOf("-snapshot") + 1));
@@ -189,13 +204,13 @@ class ReferenceBootTest {
         host.states.add(SnapshotState.INCOMPATIBLE);
         FakeFleet fleet = new FakeFleet(host);
 
-        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, EMULATOR, ADB, home, host, fleet).isEmpty());
+        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, SDK, EMULATOR, ADB, home, host, fleet).isEmpty());
         assertEquals(0, fleet.rebuilds);
         assertTrue(said.getLast().contains("install the game on it again"), said.getLast());
     }
 
     private Optional<EmulatorInstance> boot(FakeHost host, FakeFleet fleet) {
-        return ReferenceBoot.boot(RECIPE, ReferenceBuild.SNAPSHOT, said::add, EMULATOR, ADB, home, host, fleet);
+        return ReferenceBoot.boot(RECIPE, ReferenceBuild.SNAPSHOT, said::add, SDK, EMULATOR, ADB, home, host, fleet);
     }
 
     private static Fingerprint clean() {
@@ -255,6 +270,7 @@ class ReferenceBootTest {
     private final class FakeHost implements ReferenceBuild.Host {
         final List<String> commands = new ArrayList<>();
         final List<List<String>> started = new ArrayList<>();
+        final List<Map<String, String>> envs = new ArrayList<>();
         /** The console ports whose emulator runs: listed by the adb server, so no longer free. */
         final Set<Integer> listed = new HashSet<>();
         final Deque<String> readBacks = new ArrayDeque<>();
@@ -276,9 +292,10 @@ class ReferenceBootTest {
         }
 
         @Override
-        public ReferenceBuild.Started start(List<String> command) {
+        public ReferenceBuild.Started start(List<String> command, Map<String, String> env) {
             commands.add(String.join(" ", command));
             started.add(command);
+            envs.add(env);
             listed.add(Integer.parseInt(command.get(command.indexOf("-port") + 1)));
             return new ReferenceBuild.Started() {
                 @Override

@@ -4,8 +4,11 @@
 package com.botmaker.shared.emulator.reference;
 
 import com.botmaker.shared.emulator.CpuAbi;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.EmulatorBuild;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.EmulatorVersion;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.Gpu;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.HostPlatform;
+import com.botmaker.shared.platform.Os;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -60,12 +63,22 @@ class ReferenceDeviceTest {
     }
 
     @Test
-    void emulatorVersionFoundInItsBanner() {
-        EmulatorVersion found = EmulatorVersion.find("Android emulator version 37.2.13.0 (build_id 16740729)")
-                .orElseThrow();
+    void v1PinsEmulatorBuild16740729() {
+        EmulatorBuild pinned = V1.emulator();
 
-        assertEquals(new EmulatorVersion(37, 2, 13), found);
-        assertTrue(found.compareTo(V1.minEmulator()) >= 0);
-        assertTrue(new EmulatorVersion(36, 9, 99).compareTo(V1.minEmulator()) < 0);
+        assertEquals(new EmulatorVersion(37, 2, 13), pinned.version());
+        assertEquals("emulator-linux_x64-16740729.zip", pinned.zipName(HostPlatform.LINUX_X64));
+        assertTrue(pinned.zip(HostPlatform.WINDOWS_X64).isPresent());
+        assertTrue(pinned.zip(HostPlatform.MAC_ARM64).isPresent());
+        assertTrue(pinned.zip(HostPlatform.UNKNOWN).isEmpty());
+    }
+
+    @Test
+    void hostPlatformsAreTheOnesGoogleServes() {
+        assertEquals(HostPlatform.LINUX_X64, HostPlatform.of(Os.LINUX, CpuAbi.X86_64));
+        assertEquals(HostPlatform.UNKNOWN, HostPlatform.of(Os.LINUX, CpuAbi.ARM64_V8A), "Linux on ARM is not served");
+        assertEquals(HostPlatform.MAC_ARM64, HostPlatform.of(Os.MAC, CpuAbi.ARM64_V8A));
+        assertEquals(HostPlatform.WINDOWS_X64, HostPlatform.fromId(" windows_x64 "));
+        assertEquals(HostPlatform.UNKNOWN, HostPlatform.fromId("beos"));
     }
 }

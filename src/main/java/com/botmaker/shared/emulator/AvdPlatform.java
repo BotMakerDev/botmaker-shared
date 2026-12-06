@@ -3,7 +3,9 @@
 
 package com.botmaker.shared.emulator;
 
+import com.botmaker.shared.emulator.reference.EmulatorDownload;
 import com.botmaker.shared.emulator.reference.ReferenceBoot;
+import com.botmaker.shared.emulator.reference.ReferenceBuild;
 import com.botmaker.shared.emulator.reference.ReferenceDevices;
 import com.botmaker.shared.platform.Os;
 
@@ -74,19 +76,23 @@ public final class AvdPlatform implements EmulatorPlatform {
 
     @Override
     public boolean isInstalled() {
-        return AndroidSdk.emulator().isPresent();
+        // A reference AVD runs on BotMaker's own emulator build: it needs no emulator package in the SDK.
+        return AndroidSdk.emulator().isPresent() || avds(AndroidSdk.avdHome()).stream()
+                .anyMatch(avd -> ReferenceDevices.byAvdName(avd) != ReferenceDevices.UNKNOWN);
     }
 
     @Override
     public List<EmulatorInstance> discover() {
         Optional<Path> emulator = AndroidSdk.emulator();
-        if (emulator.isEmpty()) return List.of();
-        List<String> avds = avds(AndroidSdk.avdHome());
+        List<String> avds = avds(AndroidSdk.avdHome()).stream()
+                .filter(avd -> emulator.isPresent() || ReferenceDevices.byAvdName(avd) != ReferenceDevices.UNKNOWN)
+                .toList();
         if (avds.isEmpty()) return List.of();
         List<AdbTools.ServerDevice> devices = AdbTools.devices();
         Map<String, Integer> byArgs = runningByArgs(emulatorCommandLines());
         Path adb = AdbTools.binary().map(File::toPath).orElse(null);
-        return instances(avds, byArgs, devices, namesOf(devices, byArgs), AvdPlatform::free, emulator.get(), adb);
+        return instances(avds, byArgs, devices, namesOf(devices, byArgs), AvdPlatform::free, emulator.orElse(null),
+                adb);
     }
 
     @Override
@@ -249,13 +255,17 @@ public final class AvdPlatform implements EmulatorPlatform {
 
     /**
      * One AVD on {@code port}: started there by {@code emulator}, stopped by {@code adb}; no command for a null one. A
-     * reference AVD starts as a read-only copy of its snapshot ({@link ReferenceBoot#command}).
+     * reference AVD starts as a read-only copy of its snapshot on its own pinned emulator build, never on
+     * {@code emulator} ({@link ReferenceBoot#command}); {@link EmulatorLauncher} runs that command through
+     * {@link ReferenceBoot#launch}, which fetches the build and gives it its environment.
      */
     public static EmulatorInstance instance(String avd, int port, EmulatorState state, Path emulator, Path adb) {
         String serial = SERIAL_PREFIX + port;
         ReferenceDevices reference = ReferenceDevices.byAvdName(avd);
-        List<String> launch = emulator == null ? List.of()
-                : reference != ReferenceDevices.UNKNOWN ? ReferenceBoot.command(emulator, reference.recipe(), port)
+        List<String> launch = reference != ReferenceDevices.UNKNOWN
+                ? ReferenceBoot.command(EmulatorDownload.path(reference.recipe().emulator()), reference.recipe(),
+                ReferenceBuild.SNAPSHOT, port)
+                : emulator == null ? List.of()
                 : List.of(emulator.toString(), "-avd", avd, "-port", Integer.toString(port));
         List<String> stop = adb == null ? List.of() : List.of(adb.toString(), "-s", serial, "emu", "kill");
         return new EmulatorInstance(PLATFORM_ID, avd, new AdbEndpoint.Server(serial), launch, stop, state);

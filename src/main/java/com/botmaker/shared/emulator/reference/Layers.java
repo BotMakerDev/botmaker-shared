@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -179,17 +180,21 @@ public final class Layers {
      */
     public static Outcome game(ReferenceDevice recipe, String packageName, Install install,
                                Consumer<String> progress) {
-        Optional<Path> emulator = AndroidSdk.emulator();
-        Optional<Path> adb = AndroidSdk.adb();
-        if (emulator.isEmpty() || adb.isEmpty()) {
-            return new Failed("The Android emulator and platform-tools are needed to install on the reference device");
+        List<String> said = new ArrayList<>();
+        Optional<Tools> pinned = ReferenceBoot.pinned(recipe, line -> {
+            said.add(line);
+            progress.accept(line);
+        });
+        if (pinned.isEmpty()) {
+            return new Failed(said.isEmpty() ? "The reference device's tools are missing" : said.getLast());
         }
-        return game(recipe, packageName, install, progress, emulator.get(), adb.get(), AndroidSdk.avdHome(),
-                Host.REAL, Fleet.REAL);
+        Tools tools = pinned.get();
+        return game(recipe, packageName, install, progress, tools.sdk(), tools.emulator(), tools.adb(),
+                tools.avdHome(), Host.REAL, Fleet.REAL);
     }
 
     static Outcome game(ReferenceDevice recipe, String packageName, Install install, Consumer<String> progress,
-                        Path emulator, Path adb, Path avdHome, Host host, Fleet fleet) {
+                        Path sdk, Path emulator, Path adb, Path avdHome, Host host, Fleet fleet) {
         Objects.requireNonNull(progress, "progress");
         // The name reaches a device shell (dumpsys) and a snapshot's folder: only a real package name passes.
         if (packageName == null || !PlayStoreSearch.PACKAGE.matcher(packageName).matches()) {
@@ -215,7 +220,7 @@ public final class Layers {
                 if (reserved.isEmpty()) return failed("No free emulator port for the reference device");
                 try {
                     return onWritable(recipe, packageName, install, progress, avdHome, host,
-                            new Tools(null, null, null, emulator, adb, avdHome, reserved.getAsInt(),
+                            new Tools(sdk, null, null, emulator, adb, avdHome, reserved.getAsInt(),
                                     EmulatorGrpc.portFor(reserved.getAsInt())));
                 } finally {
                     fleet.release(reserved.getAsInt());
@@ -260,7 +265,7 @@ public final class Layers {
         List<Long> kept = gameVersions(avdHome, recipe, packageName);
         String base = kept.isEmpty() ? ReferenceBuild.SNAPSHOT : gameSnapshot(packageName, kept.getLast());
         progress.accept("Starting the reference device " + recipe.displayName() + " to install " + packageName + "…");
-        Started started = host.start(writableCommand(tools.emulator(), recipe, base, tools.port()));
+        Started started = host.start(writableCommand(tools.emulator(), recipe, base, tools.port()), tools.env());
         try {
             if (!ReferenceBuild.waitForBoot(tools, host, started, ReferenceBoot.BOOT)) {
                 return failed(started.alive() ? "The reference device did not finish booting"

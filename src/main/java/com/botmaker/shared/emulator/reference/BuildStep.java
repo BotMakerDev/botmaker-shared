@@ -7,7 +7,7 @@ import java.util.Arrays;
 
 /** The steps of {@link ReferenceBuild#build}, in order: what its progress says it is doing. */
 public enum BuildStep {
-    CHECK_EMULATOR("check-emulator", "Checking the emulator's version"),
+    FETCH_EMULATOR("fetch-emulator", "Getting the emulator the reference runs on"),
     INSTALL_IMAGE("install-image", "Installing the system image"),
     CREATE_AVD("create-avd", "Creating the virtual device"),
     COLD_BOOT("cold-boot", "Starting it for the first time"),

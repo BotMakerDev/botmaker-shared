@@ -55,10 +55,16 @@ public final class Spawn {
      * (a game, a store launcher, an emulator) where the handle — not the output — is the point.
      */
     public static Process detached(List<String> command) throws IOException {
+        return detached(command, Map.of());
+    }
+
+    /** {@link #detached(List)} with {@code env} on top of ours: a pinned emulator told where the SDK is. */
+    public static Process detached(List<String> command, Map<String, String> env) throws IOException {
         ProcessBuilder builder = new ProcessBuilder(command)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD);
         builder.environment().putAll(EXTRA.get());
+        builder.environment().putAll(env);
         return builder.start();
     }
 

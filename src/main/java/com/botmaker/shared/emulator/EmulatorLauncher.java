@@ -4,6 +4,8 @@
 package com.botmaker.shared.emulator;
 
 import com.botmaker.shared.Diag;
+import com.botmaker.shared.emulator.reference.ReferenceBoot;
+import com.botmaker.shared.emulator.reference.ReferenceDevices;
 
 import java.io.File;
 import java.io.IOException;
@@ -42,6 +44,13 @@ public final class EmulatorLauncher {
         }
         // An AVD is reached through the adb server, which nothing else may have started on this login.
         if (instance.platformId() == PlatformId.AVD && instance.canLaunch()) AdbTools.startServer();
+        ReferenceDevices reference = instance.platformId() == PlatformId.AVD
+                ? ReferenceDevices.byAvdName(instance.name()) : ReferenceDevices.UNKNOWN;
+        if (reference != ReferenceDevices.UNKNOWN) {
+            // Its own pinned emulator build, fetched first and told where the SDK is: never a plain spawn.
+            return ReferenceBoot.launch(reference.recipe(), instance.launchCommand(),
+                    said -> Diag.log("[Emulator] " + said));
+        }
         return run(instance.launchCommand());
     }
 

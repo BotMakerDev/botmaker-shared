@@ -3,6 +3,8 @@
 
 package com.botmaker.shared.emulator;
 
+import com.botmaker.shared.emulator.reference.EmulatorDownload;
+import com.botmaker.shared.emulator.reference.ReferenceDevices;
 import com.botmaker.shared.platform.Os;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -79,13 +81,17 @@ class AvdPlatformTest {
     }
 
     @Test
-    void aReferenceAvdIsItsOwnRowAndStartsReadOnly() {
+    void aReferenceAvdIsItsOwnRowAndStartsReadOnlyOnItsPinnedBuild() {
         EmulatorInstance reference = AvdPlatform.instance("BotMaker_android-34_v1", 5558, EmulatorState.STOPPED,
                 EMULATOR, ADB);
 
         assertEquals("Reference device: android-34 v1", reference.caption());
-        assertTrue(reference.launchCommand().containsAll(List.of("-snapshot", "reference", "-read-only",
-                "-no-snapshot-save", "-grpc", "8558")), reference.launchCommand().toString());
+        List<String> launch = reference.launchCommand();
+        assertEquals(EmulatorDownload.path(ReferenceDevices.ANDROID_34_V1.recipe().emulator()).toString(),
+                launch.getFirst(), "its own pinned build, never the SDK's emulator");
+        assertTrue(launch.containsAll(List.of("-snapshot", "reference", "-read-only", "-no-snapshot-save", "-grpc",
+                "8558")), launch.toString());
+        assertEquals(List.of(ADB.toString(), "-s", "emulator-5558", "emu", "kill"), reference.stopCommand());
     }
 
     @Test

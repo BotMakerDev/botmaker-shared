@@ -4,6 +4,7 @@
 package com.botmaker.shared.emulator.reference;
 
 import com.botmaker.shared.emulator.CpuAbi;
+import com.botmaker.shared.platform.Os;
 
 import java.util.Arrays;
 import java.util.List;
@@ -11,8 +12,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * One version of a reference device: the recipe BotMaker builds an AVD from on each PC, so a bot's screen map holds on
@@ -22,7 +21,7 @@ import java.util.regex.Pattern;
  * @param id          what the version is known by in a bot and on disk, {@code android-34}
  * @param version     the recipe's version, from 1
  * @param images      the system image for each processor kind it runs on
- * @param minEmulator the oldest emulator that boots it as the recipe expects
+ * @param emulator    the emulator build it runs on, which BotMaker downloads itself
  * @param screen      the display's size and density
  * @param ramMb       the memory, in megabytes
  * @param cores       the processor cores
@@ -31,7 +30,7 @@ import java.util.regex.Pattern;
  * @param timezone    the time zone, an IANA id
  * @param settings    the Android settings it holds, each read back before the snapshot is saved
  */
-public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> images, EmulatorVersion minEmulator,
+public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> images, EmulatorBuild emulator,
                               Screen screen, int ramMb, int cores, Gpu gpu, String locale, String timezone,
                               List<DeviceSetting> settings) {
 
@@ -39,7 +38,7 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
         Objects.requireNonNull(id, "id");
         if (version < 1) throw new IllegalArgumentException("version starts at 1");
         images = Map.copyOf(images);
-        Objects.requireNonNull(minEmulator, "minEmulator");
+        Objects.requireNonNull(emulator, "emulator");
         Objects.requireNonNull(screen, "screen");
         Objects.requireNonNull(gpu, "gpu");
         if (gpu == Gpu.UNKNOWN) throw new IllegalArgumentException("No GPU mode");
@@ -66,7 +65,7 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
 
     /** The same recipe with this PC's own memory, cores and GPU mode: the only values a user may change. */
     public ReferenceDevice tunedTo(int ramMb, int cores, Gpu gpu) {
-        return new ReferenceDevice(id, version, images, minEmulator, screen, ramMb, cores, gpu, locale, timezone,
+        return new ReferenceDevice(id, version, images, emulator, screen, ramMb, cores, gpu, locale, timezone,
                 settings);
     }
 
@@ -139,30 +138,97 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
     }
 
     /** An emulator release, {@code 37.2.13}, as {@code emulator -version} prints it. */
-    public record EmulatorVersion(int major, int minor, int patch) implements Comparable<EmulatorVersion> {
-
-        private static final Pattern VERSION = Pattern.compile("version\\s+(\\d{1,5})\\.(\\d{1,5})\\.(\\d{1,5})");
-
-        /** The version after {@code text}'s first {@code version a.b.c}; empty when it holds none. */
-        public static Optional<EmulatorVersion> find(String text) {
-            if (text == null) return Optional.empty();
-            Matcher m = VERSION.matcher(text);
-            if (!m.find()) return Optional.empty();
-            return Optional.of(new EmulatorVersion(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)),
-                    Integer.parseInt(m.group(3))));
-        }
-
-        @Override
-        public int compareTo(EmulatorVersion other) {
-            int byMajor = Integer.compare(major, other.major);
-            if (byMajor != 0) return byMajor;
-            int byMinor = Integer.compare(minor, other.minor);
-            return byMinor != 0 ? byMinor : Integer.compare(patch, other.patch);
-        }
+    public record EmulatorVersion(int major, int minor, int patch) {
 
         @Override
         public String toString() {
             return major + "." + minor + "." + patch;
+        }
+    }
+
+    /**
+     * The emulator build a reference runs on, pinned so no emulator update moves its pixels (spec
+     * {@code 2026-12-06-reference-versions-design.md}): BotMaker downloads Google's zip of it itself
+     * ({@link EmulatorDownload}), and never starts Android Studio's emulator for a reference.
+     *
+     * @param version what the build calls itself
+     * @param buildId Google's build id, which names its zips
+     * @param zips    Google's zip for each kind of PC it is served for
+     */
+    public record EmulatorBuild(EmulatorVersion version, long buildId, Map<HostPlatform, Zip> zips) {
+
+        public EmulatorBuild {
+            Objects.requireNonNull(version, "version");
+            if (buildId < 1) throw new IllegalArgumentException("A build id is positive");
+            zips = Map.copyOf(zips);
+            if (zips.containsKey(HostPlatform.UNKNOWN)) throw new IllegalArgumentException("No zip for an unknown PC");
+        }
+
+        /** The zip for a PC of kind {@code platform}; empty when Google serves none for it. */
+        public Optional<Zip> zip(HostPlatform platform) {
+            return Optional.ofNullable(zips.get(platform));
+        }
+
+        /** The zip's file name, {@code emulator-linux_x64-16740729.zip}. */
+        public String zipName(HostPlatform platform) {
+            return "emulator-" + platform.id() + "-" + buildId + ".zip";
+        }
+    }
+
+    /** One of Google's emulator zips, as the recipe pins it: its sha256 and its size in bytes. */
+    public record Zip(String sha256, long size) {
+
+        public Zip {
+            Objects.requireNonNull(sha256, "sha256");
+            if (!sha256.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Not a sha256: " + sha256);
+            if (size < 1) throw new IllegalArgumentException("A zip has a size");
+        }
+    }
+
+    /** A kind of PC Google serves emulator builds for; {@link #id()} is the part of a zip's name that says it. */
+    public enum HostPlatform {
+        LINUX_X64("linux_x64", "Linux (x86 64-bit)"),
+        WINDOWS_X64("windows_x64", "Windows (x86 64-bit)"),
+        MAC_ARM64("darwin_aarch64", "macOS (Apple silicon)"),
+        MAC_X64("darwin_x64", "macOS (Intel)"),
+        UNKNOWN("unknown", "this kind of PC");
+
+        private final String id;
+        private final String displayName;
+
+        HostPlatform(String id, String displayName) {
+            this.id = id;
+            this.displayName = displayName;
+        }
+
+        public String id() {
+            return id;
+        }
+
+        public String displayName() {
+            return displayName;
+        }
+
+        /** This PC's kind. */
+        public static HostPlatform host() {
+            return of(Os.current(), CpuAbi.host());
+        }
+
+        /** The kind of a PC running {@code os} on {@code cpu}; {@link #UNKNOWN} for one Google serves no build for. */
+        public static HostPlatform of(Os os, CpuAbi cpu) {
+            return switch (os) {
+                case LINUX -> cpu == CpuAbi.X86_64 ? LINUX_X64 : UNKNOWN;
+                case WINDOWS -> cpu == CpuAbi.X86_64 ? WINDOWS_X64 : UNKNOWN;
+                case MAC -> cpu == CpuAbi.ARM64_V8A ? MAC_ARM64 : cpu == CpuAbi.X86_64 ? MAC_X64 : UNKNOWN;
+                default -> UNKNOWN;
+            };
+        }
+
+        /** The kind named {@code id}; {@link #UNKNOWN} for any other, never a throw. */
+        public static HostPlatform fromId(String id) {
+            String wanted = id == null ? "" : id.strip().toLowerCase(Locale.ROOT);
+            return Arrays.stream(values()).filter(p -> p != UNKNOWN && p.id.equals(wanted))
+                    .findFirst().orElse(UNKNOWN);
         }
     }
 }

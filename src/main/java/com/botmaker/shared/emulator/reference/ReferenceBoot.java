@@ -60,14 +60,10 @@ public final class ReferenceBoot {
     private ReferenceBoot() {}
 
     /**
-     * The command that starts a read-only copy of {@code recipe}'s snapshot on console port {@code port}, its gRPC on
-     * {@link EmulatorGrpc#portFor} beside it.
+     * The command that starts a read-only copy of {@code recipe}'s snapshot {@code snapshot} (the reference or a layer)
+     * on console port {@code port}, its gRPC on {@link EmulatorGrpc#portFor} beside it; {@code emulator} is the
+     * recipe's pinned build, started with {@link Tools#env}.
      */
-    public static List<String> command(Path emulator, ReferenceDevice recipe, int port) {
-        return command(emulator, recipe, ReferenceBuild.SNAPSHOT, port);
-    }
-
-    /** {@link #command(Path, ReferenceDevice, int)} of the snapshot {@code snapshot}: the reference or a layer. */
     public static List<String> command(Path emulator, ReferenceDevice recipe, String snapshot, int port) {
         return List.of(emulator.toString(), "-avd", recipe.avdName(), "-port", Integer.toString(port),
                 "-grpc", Integer.toString(EmulatorGrpc.portFor(port)), "-snapshot", snapshot,
@@ -87,15 +83,47 @@ public final class ReferenceBoot {
      * ({@link Layers#newestGame}).
      */
     public static Optional<EmulatorInstance> boot(ReferenceDevice recipe, String snapshot, Consumer<String> progress) {
-        Optional<Path> emulator = AndroidSdk.emulator();
+        return pinned(recipe, progress).flatMap(tools -> boot(recipe, snapshot, progress, tools.sdk(),
+                tools.emulator(), tools.adb(), tools.avdHome(), Host.REAL, Fleet.REAL));
+    }
+
+    /**
+     * Starts {@code command}, a reference instance's start command ({@link #command}, on the pinned build's path),
+     * fetching that build first and giving it the environment it needs; whether it started. Unlike {@link #boot} it
+     * checks nothing: it is the start a stopped instance's row offers, as a plain AVD's is.
+     */
+    public static boolean launch(ReferenceDevice recipe, List<String> command, Consumer<String> progress) {
+        Optional<Tools> tools = pinned(recipe, progress);
+        if (tools.isEmpty() || command.isEmpty() || !command.getFirst().equals(tools.get().emulator().toString())) {
+            if (tools.isPresent()) failed(progress, "Not the reference's own emulator: " + command);
+            return false;
+        }
+        try {
+            Spawn.detached(command, tools.get().env());
+            return true;
+        } catch (IOException e) {
+            failed(progress, "The reference device did not start: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * The Android SDK, its adb, and the recipe's pinned emulator build, fetched the first time; empty when one is
+     * missing, {@code progress} having said which. Android Studio's own emulator is never used for a reference.
+     */
+    static Optional<Tools> pinned(ReferenceDevice recipe, Consumer<String> progress) {
+        Optional<Path> sdk = AndroidSdk.home();
         // The SDK's own adb only: another one restarts the server and breaks capture.
         Optional<Path> adb = AndroidSdk.adb();
-        if (emulator.isEmpty() || adb.isEmpty()) {
-            progress.accept("The Android emulator and platform-tools are needed to boot the reference device");
+        if (sdk.isEmpty() || adb.isEmpty()) {
+            progress.accept("The Android SDK and its platform-tools are needed for the reference device");
             return Optional.empty();
         }
-        return boot(recipe, snapshot, progress, emulator.get(), adb.get(), AndroidSdk.avdHome(), Host.REAL,
-                Fleet.REAL);
+        return switch (EmulatorDownload.fetch(recipe.emulator(), progress)) {
+            case EmulatorDownload.Ready(Path emulator) -> Optional.of(new Tools(sdk.get(), null, null, emulator,
+                    adb.get(), AndroidSdk.avdHome(), 0, 0));
+            case EmulatorDownload.Refused(String why) -> failed(progress, why);
+        };
     }
 
     /** What else runs on this PC, and the rebuild, so a test can stand in for them. */
@@ -159,7 +187,7 @@ public final class ReferenceBoot {
     record Failed(String why) implements Attempt {}
 
     static Optional<EmulatorInstance> boot(ReferenceDevice recipe, String snapshot, Consumer<String> progress,
-                                           Path emulator, Path adb, Path avdHome, Host host, Fleet fleet) {
+                                           Path sdk, Path emulator, Path adb, Path avdHome, Host host, Fleet fleet) {
         Objects.requireNonNull(progress, "progress");
         try {
             int seen = REBUILDS.get();
@@ -168,10 +196,10 @@ public final class ReferenceBoot {
                 return Optional.empty();
             }
             seen = REBUILDS.get();
-            Attempt first = attempt(recipe, snapshot, progress, emulator, adb, avdHome, host, fleet);
+            Attempt first = attempt(recipe, snapshot, progress, sdk, emulator, adb, avdHome, host, fleet);
             if (first instanceof Drifted(String why)) {
                 if (!rebuild(recipe, avdHome, why, seen, progress, fleet)) return Optional.empty();
-                Attempt again = attempt(recipe, snapshot, progress, emulator, adb, avdHome, host, fleet);
+                Attempt again = attempt(recipe, snapshot, progress, sdk, emulator, adb, avdHome, host, fleet);
                 if (again instanceof Drifted(String still)) {
                     return failed(progress, "The reference device " + recipe.displayName()
                             + " is still not itself after a rebuild: " + still);
@@ -192,7 +220,8 @@ public final class ReferenceBoot {
     }
 
     /** One copy booted and checked; stopped again unless it is {@link Up}. */
-    private static Attempt attempt(ReferenceDevice recipe, String snapshot, Consumer<String> progress, Path emulator,
+    private static Attempt attempt(ReferenceDevice recipe, String snapshot, Consumer<String> progress, Path sdk,
+                                   Path emulator,
                                    Path adb, Path avdHome, Host host, Fleet fleet)
             throws IOException, InterruptedException {
         // A rebuild takes the layers with it: a game layer gone is installed again, not booted cold.
@@ -205,9 +234,9 @@ public final class ReferenceBoot {
         int port = reserved.getAsInt();
         AVD.readLock().lockInterruptibly();
         try {
-            Tools tools = new Tools(null, null, null, emulator, adb, avdHome, port, EmulatorGrpc.portFor(port));
+            Tools tools = new Tools(sdk, null, null, emulator, adb, avdHome, port, EmulatorGrpc.portFor(port));
             progress.accept("Starting the reference device " + recipe.displayName() + "…");
-            Started started = host.start(command(emulator, recipe, snapshot, port));
+            Started started = host.start(command(emulator, recipe, snapshot, port), tools.env());
             Attempt result = null;
             try {
                 // A copy that dies is no proof against the snapshot (no KVM, a port taken meanwhile): an incompatible
@@ -301,7 +330,7 @@ public final class ReferenceBoot {
         }
     }
 
-    private static Optional<EmulatorInstance> failed(Consumer<String> progress, String why) {
+    private static <T> Optional<T> failed(Consumer<String> progress, String why) {
         Diag.log("[Reference] " + why);
         progress.accept(why);
         return Optional.empty();

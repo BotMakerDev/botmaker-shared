@@ -39,7 +39,7 @@ class ReferenceBuildTest {
         ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, steps::add, tools(), host);
 
         assertInstanceOf(ReferenceBuild.Built.class, result);
-        assertEquals(List.of(BuildStep.CHECK_EMULATOR, BuildStep.INSTALL_IMAGE, BuildStep.CREATE_AVD,
+        assertEquals(List.of(BuildStep.INSTALL_IMAGE, BuildStep.CREATE_AVD,
                 BuildStep.COLD_BOOT, BuildStep.APPLY_SETTINGS, BuildStep.FIRST_RUN, BuildStep.READ_BACK,
                 BuildStep.SAVE_SNAPSHOT, BuildStep.WRITE_FINGERPRINT), steps);
         assertTrue(host.ran("avdmanager create avd -n BotMaker_android-34_v1 -k " + PACKAGE));
@@ -196,8 +196,7 @@ class ReferenceBuildTest {
             String line = String.join(" ", command);
             commands.add(line);
             String out = "";
-            if (line.contains("-version")) out = "INFO | Android emulator version 37.2.13.0 (build_id 1)";
-            else if (line.contains("--list_installed")) {
+            if (line.contains("--list_installed")) {
                 out = installed ? "  Path | Version\n  " + PACKAGE + " | " + revision + " | Google Play | x\n" : "";
             } else if (line.contains("--install")) {
                 out = installOutput;
@@ -210,7 +209,8 @@ class ReferenceBuildTest {
         }
 
         @Override
-        public ReferenceBuild.Started start(List<String> command) {
+        public ReferenceBuild.Started start(List<String> command, Map<String, String> env) {
+            assertTrue(env.containsKey("ANDROID_SDK_ROOT"), "the pinned emulator is told where the SDK is");
             commands.add(String.join(" ", command));
             return new ReferenceBuild.Started() {
                 @Override

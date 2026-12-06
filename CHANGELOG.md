@@ -14,6 +14,18 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **The reference device's pinned emulator build** (2026-12-06): `ReferenceDevice.minEmulator` is gone for
+  `emulator`, an `EmulatorBuild` (version, Google's build id, and per `HostPlatform` the zip's sha256 and size).
+  `ANDROID_34_V1` pins 37.2.13, build 16740729, for Linux x64, Windows x64 and macOS (Apple silicon and Intel); Linux
+  on ARM is not served. `EmulatorDownload` fetches the zip once into `UserDirs.cache()/emulator/<build>/`, checks its
+  sha256 before unzipping, keeps each file's own mode (`bin64/mkfs.ext4`; never group- or world-writable), and refuses
+  a build Google no longer serves or a zip that differs. A file lock beside the build keeps two processes from fetching
+  or unzipping it at once. `ReferenceBuild`, `ReferenceBoot` and `Layers` start that binary only, with
+  `ANDROID_HOME`, `ANDROID_SDK_ROOT` and `ANDROID_AVD_HOME` set (`Spawn.detached(command, env)`), never Android
+  Studio's emulator. `BuildStep.CHECK_EMULATOR` is replaced by `FETCH_EMULATOR`, and the `emulator -version` check and
+  `EmulatorVersion.find` are gone. A reference AVD's row starts it on the pinned build's path, and
+  `EmulatorLauncher.launch` runs that through `ReferenceBoot.launch`, which fetches the build and sets its environment.
+  `AvdPlatform` lists reference AVDs even when the SDK has no emulator package.
 - **Game layers on the reference device** (2026-12-06): `emulator.reference.Layers` saves a game installed on the
   reference as its own snapshot, `game-<package>-<versionCode>`. The install runs on a writable boot of the AVD.
   That boot starts from the game's newest layer, or from the reference when the game has none. The save waits, for

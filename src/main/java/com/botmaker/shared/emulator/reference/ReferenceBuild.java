@@ -10,7 +10,6 @@ import com.botmaker.shared.emulator.EmulatorGrpc;
 import com.botmaker.shared.emulator.EmulatorGrpc.SnapshotState;
 import com.botmaker.shared.emulator.reference.DeviceSetting.Key;
 import com.botmaker.shared.emulator.reference.DeviceSetting.Namespace;
-import com.botmaker.shared.emulator.reference.ReferenceDevice.EmulatorVersion;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.SystemImage;
 
 import java.io.IOException;
@@ -101,16 +100,24 @@ public final class ReferenceBuild {
         if (sdkmanager.isEmpty() || avdmanager.isEmpty()) {
             return new Failed("The Android SDK's command-line tools are not installed (cmdline-tools;latest)");
         }
-        Optional<Path> emulator = AndroidSdk.emulator();
-        if (emulator.isEmpty()) return new Failed("The Android emulator is not installed");
         // The SDK's own adb only: another one (a distribution's /usr/bin/adb) restarts the server and breaks capture.
         Optional<Path> adb = AndroidSdk.adb();
         if (adb.isEmpty()) return new Failed("The Android SDK's platform-tools are not installed");
+        Objects.requireNonNull(progress, "progress");
+        // The recipe's own emulator build, never Android Studio's: an update there must not move the pixels.
+        progress.accept(BuildStep.FETCH_EMULATOR);
+        Path emulator;
+        switch (EmulatorDownload.fetch(recipe.emulator(), said -> {})) {
+            case EmulatorDownload.Ready(Path binary) -> emulator = binary;
+            case EmulatorDownload.Refused(String why) -> {
+                return new Failed(why);
+            }
+        }
         // Reserved as a boot's is, gRPC port and all: a copy booting meanwhile must not be handed the same one.
         OptionalInt port = ReferenceBoot.Fleet.REAL.reservePort();
         if (port.isEmpty()) return new Failed("No free emulator port");
         try {
-            Tools tools = new Tools(sdk.get(), sdkmanager.get(), avdmanager.get(), emulator.get(), adb.get(),
+            Tools tools = new Tools(sdk.get(), sdkmanager.get(), avdmanager.get(), emulator, adb.get(),
                     AndroidSdk.avdHome(), port.getAsInt(), EmulatorGrpc.portFor(port.getAsInt()));
             return build(recipe, abi, progress, tools, Host.REAL);
         } finally {
@@ -118,11 +125,23 @@ public final class ReferenceBuild {
         }
     }
 
-    /** Where each command is, and the console and gRPC ports the build's emulator takes. */
+    /**
+     * Where each command is, and the console and gRPC ports the build's emulator takes. {@code emulator} is the
+     * recipe's pinned build ({@link EmulatorDownload}), {@code sdk} the Android SDK holding the system image.
+     */
     record Tools(Path sdk, Path sdkmanager, Path avdmanager, Path emulator, Path adb, Path avdHome, int port,
                  int grpcPort) {
         String serial() {
             return "emulator-" + port;
+        }
+
+        /**
+         * What the pinned emulator is started with: it lives in BotMaker's cache, outside any SDK, so it is told
+         * where the SDK (the system image) and the AVDs are.
+         */
+        Map<String, String> env() {
+            return Map.of("ANDROID_HOME", sdk.toString(), "ANDROID_SDK_ROOT", sdk.toString(),
+                    "ANDROID_AVD_HOME", avdHome.toString());
         }
     }
 
@@ -131,8 +150,8 @@ public final class ReferenceBuild {
         /** {@code command} run to its end; {@code null} past {@code timeout}. */
         Spawn.Completed run(Duration timeout, List<String> command) throws IOException, InterruptedException;
 
-        /** {@code command} started and left running. */
-        Started start(List<String> command) throws IOException;
+        /** {@code command} started and left running, {@code env} on top of this process's environment. */
+        Started start(List<String> command, Map<String, String> env) throws IOException;
 
         void write(Path file, String text) throws IOException;
 
@@ -161,8 +180,8 @@ public final class ReferenceBuild {
             }
 
             @Override
-            public Started start(List<String> command) throws IOException {
-                Process process = Spawn.detached(command);
+            public Started start(List<String> command, Map<String, String> env) throws IOException {
+                Process process = Spawn.detached(command, env);
                 return new Started() {
                     @Override
                     public boolean alive() {
@@ -238,16 +257,6 @@ public final class ReferenceBuild {
             return new Failed("The reference " + recipe.displayName() + " has no image for " + abi.displayName());
         }
         try {
-            progress.accept(BuildStep.CHECK_EMULATOR);
-            Spawn.Completed version = host.run(SHORT, List.of(tools.emulator().toString(), "-version"));
-            Optional<EmulatorVersion> found = version == null ? Optional.empty()
-                    : EmulatorVersion.find(version.output());
-            if (found.isEmpty()) return new Failed("The emulator's version could not be read");
-            if (found.get().compareTo(recipe.minEmulator()) < 0) {
-                return new Failed("The emulator is " + found.get() + "; the reference needs " + recipe.minEmulator()
-                        + " or newer");
-            }
-
             progress.accept(BuildStep.INSTALL_IMAGE);
             Result installed = install(image.get(), recipe, tools, host);
             if (installed != null) return installed;
@@ -264,7 +273,8 @@ public final class ReferenceBuild {
             progress.accept(BuildStep.COLD_BOOT);
             Started emulator = host.start(List.of(tools.emulator().toString(), "-avd", recipe.avdName(), "-port",
                     Integer.toString(tools.port()), "-grpc", Integer.toString(tools.grpcPort()), "-no-snapshot-load", "-no-snapshot-save", "-no-boot-anim",
-                    "-no-window", "-no-audio", "-change-locale", recipe.locale(), "-timezone", recipe.timezone()));
+                    "-no-window", "-no-audio", "-change-locale", recipe.locale(), "-timezone", recipe.timezone()),
+                    tools.env());
             try {
                 return booted(recipe, progress, tools, host, avd, emulator);
             } finally {

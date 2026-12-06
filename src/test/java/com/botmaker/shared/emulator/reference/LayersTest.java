@@ -18,6 +18,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
@@ -31,7 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LayersTest {
 
     private static final ReferenceDevice RECIPE = ReferenceDevices.ANDROID_34_V1.recipe();
-    private static final Path EMULATOR = Path.of("/sdk/emulator/emulator");
+    private static final Path SDK = Path.of("/sdk");
+    private static final Path EMULATOR = Path.of("/cache/emulator/16740729/emulator/emulator");
     private static final Path ADB = Path.of("/sdk/platform-tools/adb");
     private static final String GAME = "com.example.game";
     /** {@code dumpsys package}: another block's version first, then the game's own. */
@@ -146,7 +148,7 @@ class LayersTest {
     void nothingInstalledSavesNothing() {
         FakeHost host = new FakeHost();
 
-        Layers.Outcome saved = Layers.game(RECIPE, GAME, writable -> false, said::add, EMULATOR, ADB, home, host,
+        Layers.Outcome saved = Layers.game(RECIPE, GAME, writable -> false, said::add, SDK, EMULATOR, ADB, home, host,
                 new FakeFleet(host));
 
         assertEquals(new Layers.Unchanged(), saved);
@@ -183,7 +185,7 @@ class LayersTest {
     void aPackageNameThatIsNoneIsRefused() {
         FakeHost host = new FakeHost();
 
-        Layers.Outcome saved = Layers.game(RECIPE, "x; reboot", writable -> true, said::add, EMULATOR, ADB, home,
+        Layers.Outcome saved = Layers.game(RECIPE, "x; reboot", writable -> true, said::add, SDK, EMULATOR, ADB, home,
                 host, new FakeFleet(host));
 
         Layers.Failed failed = assertInstanceOf(Layers.Failed.class, saved);
@@ -195,7 +197,7 @@ class LayersTest {
         return Layers.game(RECIPE, GAME, writable -> {
             installedOn.add(writable);
             return true;
-        }, said::add, EMULATOR, ADB, home, host, fleet);
+        }, said::add, SDK, EMULATOR, ADB, home, host, fleet);
     }
 
     /** The runs on the AVD, one set per look, then none (or {@code forever}). */
@@ -248,7 +250,8 @@ class LayersTest {
         }
 
         @Override
-        public ReferenceBuild.Started start(List<String> command) {
+        public ReferenceBuild.Started start(List<String> command, Map<String, String> env) {
+            assertEquals(SDK.toString(), env.get("ANDROID_SDK_ROOT"), "the pinned emulator is told where the SDK is");
             commands.add(String.join(" ", command));
             started.add(command);
             return new ReferenceBuild.Started() {

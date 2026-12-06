@@ -4,10 +4,13 @@
 package com.botmaker.shared.emulator.reference;
 
 import com.botmaker.shared.emulator.CpuAbi;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.EmulatorBuild;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.EmulatorVersion;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.Gpu;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.HostPlatform;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.Screen;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.SystemImage;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.Zip;
 
 import java.util.Arrays;
 import java.util.List;
@@ -32,7 +35,17 @@ public enum ReferenceDevices {
     ANDROID_34_V1("android-34-v1", "Android 14 reference, v1", new ReferenceDevice("android-34", 1,
             Map.of(CpuAbi.X86_64, new SystemImage(34, "google_apis_playstore", CpuAbi.X86_64, 14),
                     CpuAbi.ARM64_V8A, new SystemImage(34, "google_apis_playstore", CpuAbi.ARM64_V8A, 14)),
-            new EmulatorVersion(37, 2, 13), new Screen(1080, 1920, 420), 4096, 4, Gpu.SWIFTSHADER, "en-US", "UTC",
+            // The sha256s and sizes read from Google's zips on 2026-12-06; Linux on ARM is not served.
+            new EmulatorBuild(new EmulatorVersion(37, 2, 13), 16740729L, Map.of(
+                    HostPlatform.LINUX_X64, new Zip(
+                            "cbc7c3cfb83220b8a0f9c513fdab557712e74d339ec19ddffa43f23350ae9bdd", 349658551L),
+                    HostPlatform.WINDOWS_X64, new Zip(
+                            "625276a1d3ac6b15d00f8aad5e233e7dc3a7cb71435f97d64e3be298399e171d", 455344678L),
+                    HostPlatform.MAC_ARM64, new Zip(
+                            "9e50ac521c38949d412f69250c0df9a4afa684d5be54ab4b80fc0205a73f5054", 416113219L),
+                    HostPlatform.MAC_X64, new Zip(
+                            "98edbbfc93418b641faceb8ab58033cdabc3f686321071dd57d461ecac58804b", 488733162L))),
+            new Screen(1080, 1920, 420), 4096, 4, Gpu.SWIFTSHADER, "en-US", "UTC",
             List.of(
                     // Look: light theme, font as made, no bold, no high contrast, no colour changes.
                     DeviceSetting.of(SECURE, "ui_night_mode", "1"),
