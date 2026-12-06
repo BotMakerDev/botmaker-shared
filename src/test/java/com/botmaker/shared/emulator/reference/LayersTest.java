@@ -224,7 +224,7 @@ class LayersTest {
         }
 
         @Override
-        public ReferenceBuild.Result rebuild(ReferenceDevice recipe, Consumer<String> progress) {
+        public ReferenceBuild.Result rebuild(ReferenceDevice recipe, PcSettings pc, Consumer<String> progress) {
             throw new AssertionError("a layer's save never rebuilds");
         }
     }

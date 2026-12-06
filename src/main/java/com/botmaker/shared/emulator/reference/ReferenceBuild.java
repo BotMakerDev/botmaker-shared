@@ -15,6 +15,7 @@ import com.botmaker.shared.emulator.reference.ReferenceDevice.SystemImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -91,8 +92,11 @@ public final class ReferenceBuild {
         return avdHome.resolve(recipe.avdName() + ".avd");
     }
 
-    /** Builds {@code recipe} for a PC of processor kind {@code abi}, saying each step to {@code progress}. */
-    public static Result build(ReferenceDevice recipe, CpuAbi abi, Consumer<BuildStep> progress) {
+    /**
+     * Builds {@code recipe} for a PC of processor kind {@code abi} with this PC's memory and cores {@code pc}, saying
+     * each step to {@code progress}.
+     */
+    public static Result build(ReferenceDevice recipe, CpuAbi abi, PcSettings pc, Consumer<BuildStep> progress) {
         Optional<Path> sdk = AndroidSdk.home();
         if (sdk.isEmpty()) return new Failed("No Android SDK on this PC");
         Optional<Path> sdkmanager = AndroidSdk.tool(AndroidSdk.Tool.SDKMANAGER);
@@ -119,7 +123,7 @@ public final class ReferenceBuild {
         try {
             Tools tools = new Tools(sdk.get(), sdkmanager.get(), avdmanager.get(), emulator, adb.get(),
                     AndroidSdk.avdHome(), port.getAsInt(), EmulatorGrpc.portFor(port.getAsInt()));
-            return build(recipe, abi, progress, tools, Host.REAL);
+            return build(recipe, abi, pc, progress, tools, Host.REAL);
         } finally {
             ReferenceBoot.Fleet.REAL.release(port.getAsInt());
         }
@@ -201,7 +205,14 @@ public final class ReferenceBuild {
             @Override
             public void write(Path file, String text) throws IOException {
                 Files.createDirectories(file.getParent());
-                Files.writeString(file, text);
+                // Whole or not at all: an emulator starting meanwhile never reads a truncated file.
+                Path next = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
+                try {
+                    Files.writeString(next, text);
+                    Files.move(next, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } finally {
+                    Files.deleteIfExists(next);
+                }
             }
 
             @Override
@@ -250,7 +261,8 @@ public final class ReferenceBuild {
         void stop() throws InterruptedException;
     }
 
-    static Result build(ReferenceDevice recipe, CpuAbi abi, Consumer<BuildStep> progress, Tools tools, Host host) {
+    static Result build(ReferenceDevice recipe, CpuAbi abi, PcSettings pc, Consumer<BuildStep> progress, Tools tools,
+                        Host host) {
         Objects.requireNonNull(progress, "progress");
         Optional<SystemImage> image = recipe.image(abi);
         if (image.isEmpty()) {
@@ -268,7 +280,7 @@ public final class ReferenceBuild {
                     "-n", recipe.avdName(), "-k", image.get().sdkPackage(), "-p", avd.toString(), "--force"));
             if (created == null || !created.ok()) return new Failed("The AVD was not created: " + said(created));
             Path config = avd.resolve("config.ini");
-            host.write(config, merged(host.read(config).orElse(""), AvdIni.lines(recipe, abi)));
+            host.write(config, merged(host.read(config).orElse(""), AvdIni.lines(recipe, abi, pc)));
 
             progress.accept(BuildStep.COLD_BOOT);
             Started emulator = host.start(List.of(tools.emulator().toString(), "-avd", recipe.avdName(), "-port",

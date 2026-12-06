@@ -8,6 +8,7 @@ import com.botmaker.shared.emulator.reference.ReferenceBoot;
 import com.botmaker.shared.emulator.reference.ReferenceBuild;
 import com.botmaker.shared.emulator.reference.ReferenceDevice;
 import com.botmaker.shared.emulator.reference.ReferenceDevices;
+import com.botmaker.shared.emulator.reference.ThisPc;
 import com.botmaker.shared.platform.Os;
 
 import java.io.File;
@@ -265,7 +266,7 @@ public final class AvdPlatform implements EmulatorPlatform {
         Optional<ReferenceDevice> reference = ReferenceDevices.ofAvd(avd);
         List<String> launch = reference.isPresent()
                 ? ReferenceBoot.command(EmulatorDownload.path(reference.get().emulator()), reference.get(),
-                ReferenceBuild.SNAPSHOT, port)
+                ReferenceBuild.SNAPSHOT, port, ThisPc.settings())
                 : emulator == null ? List.of()
                 : List.of(emulator.toString(), "-avd", avd, "-port", Integer.toString(port));
         List<String> stop = adb == null ? List.of() : List.of(adb.toString(), "-s", serial, "emu", "kill");

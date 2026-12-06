@@ -36,7 +36,8 @@ class ReferenceBuildTest {
         FakeHost host = new FakeHost(true, 14, readBack(false));
         List<BuildStep> steps = new ArrayList<>();
 
-        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, steps::add, tools(), host);
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), steps::add, tools(),
+                host);
 
         assertInstanceOf(ReferenceBuild.Built.class, result);
         assertEquals(List.of(BuildStep.INSTALL_IMAGE, BuildStep.CREATE_AVD,
@@ -71,7 +72,7 @@ class ReferenceBuildTest {
         host.installOutput = "License android-sdk-license:\nTerms and Conditions\nAccept? (y/N): Skipping following "
                 + "packages as the license is not accepted:\n";
 
-        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, s -> {}, tools(), host);
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), s -> {}, tools(), host);
 
         ReferenceBuild.Licence licence = assertInstanceOf(ReferenceBuild.Licence.class, result);
         assertTrue(licence.text().startsWith("License android-sdk-license"));
@@ -83,7 +84,7 @@ class ReferenceBuildTest {
     void refusesAnotherImageRevision() {
         FakeHost host = new FakeHost(true, 15, readBack(false));
 
-        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, s -> {}, tools(), host);
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), s -> {}, tools(), host);
 
         assertTrue(assertInstanceOf(ReferenceBuild.Failed.class, result).reason().contains("revision 15"));
         assertFalse(host.ran("create avd"));
@@ -93,7 +94,7 @@ class ReferenceBuildTest {
     void refusesSaveOnMismatch() {
         FakeHost host = new FakeHost(true, 14, readBack(true));
 
-        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, s -> {}, tools(), host);
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), s -> {}, tools(), host);
 
         String reason = assertInstanceOf(ReferenceBuild.Failed.class, result).reason();
         assertTrue(reason.contains("secure/ui_night_mode is 2"), reason);
@@ -107,7 +108,7 @@ class ReferenceBuildTest {
         FakeHost host = new FakeHost(true, 14, readBack(false));
         host.emulatorRuns = false;
 
-        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, s -> {}, tools(), host);
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), s -> {}, tools(), host);
 
         assertEquals("The emulator stopped while booting",
                 assertInstanceOf(ReferenceBuild.Failed.class, result).reason());
@@ -126,7 +127,7 @@ class ReferenceBuildTest {
     void neverUpdatesPackages() {
         FakeHost host = new FakeHost(false, 14, readBack(false));
 
-        ReferenceBuild.build(RECIPE, CpuAbi.X86_64, s -> {}, tools(), host);
+        ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), s -> {}, tools(), host);
 
         assertTrue(host.ran("--install " + PACKAGE));
         for (String command : host.commands) {

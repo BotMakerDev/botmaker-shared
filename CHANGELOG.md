@@ -14,6 +14,18 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **This PC's own settings for the reference devices** (2026-12-06): `PcSettings` holds memory, cores (0 for the
+  recipe's own, 4096 MB and 4 cores in v1), the window's scale (`WindowScale`: 50, 75 or 100 %) and sound. Memory
+  runs from 2048 MB to the PC's total less 2 GB, and cores from 2 to the PC's count (`refusal(Limits.host())`).
+  `AvdIni.lines` and `ReferenceBuild.build` write its memory and cores into `config.ini`. `ReferenceBoot.command`
+  drops `-no-audio` when sound is on. Each boot writes the scale as `window.scale` in the AVD's `emulator-user.ini`,
+  since the emulator has ignored `-scale` since 2.0. A boot whose `config.ini` memory or cores differ from the
+  settings rebuilds first, which also takes its game layers. While other copies run, the boot goes on with the old
+  settings and the rebuild waits for a boot that finds none running (`ReferenceBoot.settingsDrift` says what
+  waits). `ThisPc` is where every boot reads the settings: the SDK points it at its values of this PC. Settings it
+  could not read are never taken for the defaults, so such a boot rebuilds nothing. Kept settings outside this PC's
+  bounds are brought within them (`fittedTo`). The build's file writes are now atomic. `ReferenceDevice.tunedTo` is
+  gone.
 - **A reference version can be retired from the offer** (2026-12-06): `ReferenceDevices.deprecated()` marks a
   version a new bot is never given, while a bot naming it still runs on it, and `ReferenceDevices.newest()` answers
   the newest version not deprecated (constants are declared oldest first), `UNKNOWN` when none is offered.

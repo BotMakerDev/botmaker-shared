@@ -18,11 +18,12 @@ public final class AvdIni {
     private AvdIni() {}
 
     /**
-     * Every line of {@code config.ini} for {@code recipe} on a PC of processor kind {@code abi}.
+     * Every line of {@code config.ini} for {@code recipe} on a PC of processor kind {@code abi}, its memory and cores
+     * {@code pc}'s.
      *
      * @throws IllegalArgumentException when the recipe has no image for {@code abi}
      */
-    public static List<String> lines(ReferenceDevice recipe, CpuAbi abi) {
+    public static List<String> lines(ReferenceDevice recipe, CpuAbi abi, PcSettings pc) {
         SystemImage image = recipe.image(abi).orElseThrow(() -> new IllegalArgumentException(
                 recipe.displayName() + " has no system image for " + abi.displayName()));
         Screen screen = recipe.screen();
@@ -32,8 +33,8 @@ public final class AvdIni {
                 "avd.ini.displayname=" + recipe.avdName(),
                 "abi.type=" + abi.id(),
                 "hw.cpu.arch=" + arch(abi),
-                "hw.cpu.ncore=" + recipe.cores(),
-                "hw.ramSize=" + recipe.ramMb(),
+                "hw.cpu.ncore=" + pc.cores(recipe),
+                "hw.ramSize=" + pc.ramMb(recipe),
                 "image.sysdir.1=" + image.sdkFolder(),
                 "tag.id=" + image.tag(),
                 "tag.display=Google Play",

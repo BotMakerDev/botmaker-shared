@@ -16,7 +16,8 @@ import java.util.Optional;
 /**
  * One version of a reference device: the recipe BotMaker builds an AVD from on each PC, so a bot's screen map holds on
  * every PC (spec {@code 2026-12-05-reference-device-design.md}). Every value that changes how an app draws is here; a
- * change to one is a new version, never an edit of this one. Only RAM and cores may be tuned per PC. How it draws is the
+ * change to one is a new version, never an edit of this one. Its memory and cores are defaults each PC may change
+ * ({@link PcSettings}). How it draws is the
  * bot author's renderer ({@link #drawnBy}): each GPU mode is an AVD of its own, with its own snapshot and game layers,
  * since a snapshot holds the GPU mode it was saved with.
  *
@@ -66,12 +67,6 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
     /** The image for a PC of processor kind {@code abi}; empty when the recipe has none for it. */
     public Optional<SystemImage> image(CpuAbi abi) {
         return Optional.ofNullable(images.get(abi));
-    }
-
-    /** The same recipe with this PC's own memory and cores: the only values a user may change. */
-    public ReferenceDevice tunedTo(int ramMb, int cores) {
-        return new ReferenceDevice(id, version, images, emulator, screen, ramMb, cores, gpu, locale, timezone,
-                settings);
     }
 
     /**

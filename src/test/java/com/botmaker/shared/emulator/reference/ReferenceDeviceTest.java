@@ -25,7 +25,7 @@ class ReferenceDeviceTest {
 
     @Test
     void configIniPinsScreenKeyboardAndGpu() {
-        List<String> ini = AvdIni.lines(V1, CpuAbi.X86_64);
+        List<String> ini = AvdIni.lines(V1, CpuAbi.X86_64, PcSettings.defaults());
 
         assertTrue(ini.contains("hw.lcd.width=1080"), ini::toString);
         assertTrue(ini.contains("hw.lcd.height=1920"));
@@ -42,18 +42,20 @@ class ReferenceDeviceTest {
                 V1.image(CpuAbi.X86_64).orElseThrow().sdkPackage());
         assertEquals("system-images;android-34;google_apis_playstore;arm64-v8a",
                 V1.image(CpuAbi.ARM64_V8A).orElseThrow().sdkPackage());
-        assertTrue(AvdIni.lines(V1, CpuAbi.ARM64_V8A).contains("hw.cpu.arch=arm64"));
-        assertThrows(IllegalArgumentException.class, () -> AvdIni.lines(V1, CpuAbi.X86));
+        assertTrue(AvdIni.lines(V1, CpuAbi.ARM64_V8A, PcSettings.defaults()).contains("hw.cpu.arch=arm64"));
+        assertThrows(IllegalArgumentException.class, () -> AvdIni.lines(V1, CpuAbi.X86, PcSettings.defaults()));
     }
 
+    /** This PC's memory and cores go into config.ini; with none stored, the recipe's 4096 MB and 4 cores. */
     @Test
-    void tuningChangesOnlyMemoryAndCores() {
-        ReferenceDevice tuned = V1.tunedTo(8192, 8);
+    void configIniTakesThisPcsMemoryAndCores() {
+        List<String> tuned = AvdIni.lines(V1, CpuAbi.X86_64,
+                new PcSettings(8192, 6, PcSettings.WindowScale.P50, true));
+        List<String> plain = AvdIni.lines(V1, CpuAbi.X86_64, PcSettings.defaults());
 
-        assertEquals(V1.avdName(), tuned.avdName());
-        assertEquals(V1.settings(), tuned.settings());
-        assertEquals(V1.screen(), tuned.screen());
-        assertEquals(Gpu.SWIFTSHADER, tuned.gpu());
+        assertTrue(tuned.containsAll(List.of("hw.ramSize=8192", "hw.cpu.ncore=6")), tuned::toString);
+        assertTrue(plain.containsAll(List.of("hw.ramSize=4096", "hw.cpu.ncore=4")), plain::toString);
+        assertTrue(tuned.contains("hw.lcd.density=420"), "the screen stays the recipe's");
     }
 
     /** FAST is an AVD of its own: its own name, snapshot and game layers, its config drawing on the graphics card. */
@@ -64,7 +66,7 @@ class ReferenceDeviceTest {
         assertEquals("BotMaker_android-34_v1_fast", fast.avdName());
         assertEquals("android-34 v1 fast", fast.displayName());
         assertEquals(V1.settings(), fast.settings());
-        assertTrue(AvdIni.lines(fast, CpuAbi.X86_64).contains("hw.gpu.mode=host"));
+        assertTrue(AvdIni.lines(fast, CpuAbi.X86_64, PcSettings.defaults()).contains("hw.gpu.mode=host"));
         Path home = Path.of("/avd");
         assertNotEquals(ReferenceBoot.snapshotFolder(home, V1, ReferenceBuild.SNAPSHOT),
                 ReferenceBoot.snapshotFolder(home, fast, ReferenceBuild.SNAPSHOT));

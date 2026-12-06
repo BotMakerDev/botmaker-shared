@@ -4,6 +4,7 @@
 package com.botmaker.shared.emulator.reference;
 
 import com.botmaker.shared.Spawn;
+import com.botmaker.shared.emulator.CpuAbi;
 import com.botmaker.shared.emulator.EmulatorGrpc.SnapshotState;
 import com.botmaker.shared.emulator.EmulatorInstance;
 import com.botmaker.shared.emulator.EmulatorState;
@@ -18,6 +19,7 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +49,104 @@ class ReferenceBootTest {
         Path avd = ReferenceBuild.avdFolder(home, RECIPE);
         Files.createDirectories(avd.resolve("snapshots").resolve(ReferenceBuild.SNAPSHOT));
         Files.writeString(avd.resolve(ReferenceBuild.FINGERPRINT_FILE), clean().toJson());
+        Files.write(avd.resolve("config.ini"), AvdIni.lines(RECIPE, CpuAbi.X86_64, PcSettings.defaults()));
+    }
+
+    /** Sound on drops -no-audio; off, the default, keeps it. */
+    @Test
+    void soundOnDropsNoAudio() {
+        PcSettings sound = new PcSettings(0, 0, PcSettings.WindowScale.P75, true);
+
+        assertFalse(ReferenceBoot.command(EMULATOR, RECIPE, ReferenceBuild.SNAPSHOT, 5556, sound)
+                .contains("-no-audio"));
+        assertTrue(ReferenceBoot.command(EMULATOR, RECIPE, ReferenceBuild.SNAPSHOT, 5556, PcSettings.defaults())
+                .contains("-no-audio"));
+    }
+
+    /** The window's scale is written into the AVD's emulator-user.ini before the copy starts, keeping its other keys. */
+    @Test
+    void theScaleIsWrittenBeforeTheBoot() throws Exception {
+        Path user = ReferenceBuild.avdFolder(home, RECIPE).resolve(ReferenceBoot.USER_INI);
+        Files.writeString(user, "window.x = 100\nwindow.scale = -1.000000\n");
+        FakeHost host = new FakeHost();
+        PcSettings half = new PcSettings(0, 0, PcSettings.WindowScale.P50, false);
+
+        assertTrue(ReferenceBoot.boot(RECIPE, ReferenceBuild.SNAPSHOT, half, said::add, SDK, EMULATOR, ADB, home, host,
+                new FakeFleet(host)).isPresent(), said.toString());
+
+        String written = host.written.get(user);
+        assertTrue(written.contains("window.scale=0.500000") && written.contains("window.x=100"), written);
+        assertEquals(1, host.written.size(), "a boot writes nothing else");
+    }
+
+    /** Memory or cores changed on this PC: rebuilt with the new ones before the copy boots. */
+    @Test
+    void changedMemoryRebuilds() {
+        FakeHost host = new FakeHost();
+        FakeFleet fleet = new FakeFleet(host);
+        PcSettings more = new PcSettings(8192, 0, PcSettings.WindowScale.P75, false);
+
+        assertTrue(ReferenceBoot.boot(RECIPE, ReferenceBuild.SNAPSHOT, more, said::add, SDK, EMULATOR, ADB, home, host,
+                fleet).isPresent(), said.toString());
+
+        assertEquals(1, fleet.rebuilds);
+        assertEquals(more, fleet.rebuiltWith);
+        assertTrue(said.stream().anyMatch(s -> s.contains("memory is 4096 MB, this PC's setting 8192 MB")),
+                said.toString());
+    }
+
+    /** A config.ini matching this PC's settings rebuilds nothing; a hand-edited one does. */
+    @Test
+    void handEditedConfigRebuilds() throws Exception {
+        FakeHost host = new FakeHost();
+        FakeFleet fleet = new FakeFleet(host);
+        assertTrue(boot(host, fleet).isPresent(), said.toString());
+        assertEquals(0, fleet.rebuilds);
+
+        Path config = ReferenceBuild.avdFolder(home, RECIPE).resolve("config.ini");
+        Files.writeString(config, Files.readString(config).replace("hw.cpu.ncore=4", "hw.cpu.ncore=8"));
+        assertTrue(boot(host, fleet).isPresent(), said.toString());
+        assertEquals(1, fleet.rebuilds);
+    }
+
+    /** Settings that could not be read are never taken for the defaults: a device built with others is not rebuilt. */
+    @Test
+    void unreadSettingsRebuildNothing() throws Exception {
+        Path config = ReferenceBuild.avdFolder(home, RECIPE).resolve("config.ini");
+        Files.write(config, AvdIni.lines(RECIPE, CpuAbi.X86_64,
+                new PcSettings(8192, 6, PcSettings.WindowScale.P75, false)));
+        FakeHost host = new FakeHost();
+        FakeFleet fleet = new FakeFleet(host);
+
+        assertTrue(ReferenceBoot.boot(RECIPE, ReferenceBuild.SNAPSHOT, Optional.empty(), said::add, SDK, EMULATOR, ADB,
+                home, host, fleet).isPresent(), said.toString());
+
+        assertEquals(0, fleet.rebuilds);
+    }
+
+    /** Kept settings a smaller PC or a hand edit pushed out of bounds are brought back within them. */
+    @Test
+    void keptSettingsAreFittedToThePc() {
+        PcSettings.Limits pc = new PcSettings.Limits(8192, 4);
+
+        assertEquals(new PcSettings(6144, 4, PcSettings.WindowScale.P75, false),
+                new PcSettings(999_999, 64, PcSettings.WindowScale.P75, false).fittedTo(pc));
+        assertEquals(PcSettings.defaults(), PcSettings.defaults().fittedTo(pc));
+    }
+
+    /** While other copies run, a changed setting waits: this copy boots on the old ones. */
+    @Test
+    void changedMemoryWaitsWhileOthersRun() {
+        FakeHost host = new FakeHost();
+        FakeFleet fleet = new FakeFleet(host);
+        fleet.others.add(5560);
+        PcSettings more = new PcSettings(8192, 0, PcSettings.WindowScale.P75, false);
+
+        assertTrue(ReferenceBoot.boot(RECIPE, ReferenceBuild.SNAPSHOT, more, said::add, SDK, EMULATOR, ADB, home, host,
+                fleet).isPresent(), said.toString());
+
+        assertEquals(0, fleet.rebuilds);
+        assertTrue(said.stream().anyMatch(s -> s.contains("starts on its old settings")), said.toString());
     }
 
     @Test
@@ -157,7 +257,8 @@ class ReferenceBootTest {
 
     @Test
     void bootCommandIsReadOnly() {
-        List<String> command = ReferenceBoot.command(EMULATOR, RECIPE, ReferenceBuild.SNAPSHOT, 5556);
+        List<String> command = ReferenceBoot.command(EMULATOR, RECIPE, ReferenceBuild.SNAPSHOT, 5556,
+                PcSettings.defaults());
 
         assertEquals(List.of(EMULATOR.toString(), "-avd", "BotMaker_android-34_v1", "-port", "5556", "-grpc", "8556",
                 "-gpu", "swiftshader_indirect", "-snapshot", "reference", "-read-only", "-no-snapshot-save",
@@ -170,7 +271,8 @@ class ReferenceBootTest {
     void fastBootsTheHostGpu() {
         ReferenceDevice fast = RECIPE.drawnBy(ReferenceDevice.Gpu.HOST);
 
-        List<String> command = ReferenceBoot.command(EMULATOR, fast, ReferenceBuild.SNAPSHOT, 5556);
+        List<String> command = ReferenceBoot.command(EMULATOR, fast, ReferenceBuild.SNAPSHOT, 5556,
+                PcSettings.defaults());
 
         assertEquals("BotMaker_android-34_v1_fast", command.get(command.indexOf("-avd") + 1));
         assertEquals("host", command.get(command.indexOf("-gpu") + 1));
@@ -197,12 +299,12 @@ class ReferenceBootTest {
         FakeHost host = new FakeHost();
         FakeFleet fleet = new FakeFleet(host);
 
-        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, SDK, EMULATOR, ADB, home, host, fleet).isEmpty());
+        assertTrue(ReferenceBoot.boot(RECIPE, layer, PcSettings.defaults(), said::add, SDK, EMULATOR, ADB, home, host, fleet).isEmpty());
         assertTrue(said.getLast().contains("has no layer " + layer), said.getLast());
         assertTrue(host.started.isEmpty());
 
         Files.createDirectories(ReferenceBoot.snapshotFolder(home, RECIPE, layer));
-        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, SDK, EMULATOR, ADB, home, host, fleet).isPresent(),
+        assertTrue(ReferenceBoot.boot(RECIPE, layer, PcSettings.defaults(), said::add, SDK, EMULATOR, ADB, home, host, fleet).isPresent(),
                 said.toString());
         List<String> command = host.started.getLast();
         assertEquals(layer, command.get(command.indexOf("-snapshot") + 1));
@@ -218,13 +320,14 @@ class ReferenceBootTest {
         host.states.add(SnapshotState.INCOMPATIBLE);
         FakeFleet fleet = new FakeFleet(host);
 
-        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, SDK, EMULATOR, ADB, home, host, fleet).isEmpty());
+        assertTrue(ReferenceBoot.boot(RECIPE, layer, PcSettings.defaults(), said::add, SDK, EMULATOR, ADB, home, host, fleet).isEmpty());
         assertEquals(0, fleet.rebuilds);
         assertTrue(said.getLast().contains("install the game on it again"), said.getLast());
     }
 
     private Optional<EmulatorInstance> boot(FakeHost host, FakeFleet fleet) {
-        return ReferenceBoot.boot(RECIPE, ReferenceBuild.SNAPSHOT, said::add, SDK, EMULATOR, ADB, home, host, fleet);
+        return ReferenceBoot.boot(RECIPE, ReferenceBuild.SNAPSHOT, PcSettings.defaults(), said::add, SDK, EMULATOR,
+                ADB, home, host, fleet);
     }
 
     private static Fingerprint clean() {
@@ -237,6 +340,7 @@ class ReferenceBootTest {
         final Set<Integer> reserved = new HashSet<>();
         final Set<Integer> others = new HashSet<>();
         int rebuilds;
+        PcSettings rebuiltWith;
         Write writes = () -> {};
 
         FakeFleet(FakeHost host) {
@@ -265,10 +369,14 @@ class ReferenceBootTest {
         }
 
         @Override
-        public ReferenceBuild.Result rebuild(ReferenceDevice recipe, Consumer<String> progress) {
+        public ReferenceBuild.Result rebuild(ReferenceDevice recipe, PcSettings pc, Consumer<String> progress) {
             rebuilds++;
+            rebuiltWith = pc;
             try {
                 writes.run();
+                // As the real build does: config.ini written with this PC's memory and cores.
+                Files.write(ReferenceBuild.avdFolder(host.home(), recipe).resolve("config.ini"),
+                        AvdIni.lines(recipe, CpuAbi.X86_64, pc));
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }
@@ -322,9 +430,15 @@ class ReferenceBootTest {
             };
         }
 
+        final Map<Path, String> written = new HashMap<>();
+
+        Path home() {
+            return home;
+        }
+
         @Override
         public void write(Path file, String text) {
-            throw new AssertionError("a boot writes nothing");
+            written.put(file, text);
         }
 
         @Override

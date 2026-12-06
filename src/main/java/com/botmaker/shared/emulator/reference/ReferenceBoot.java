@@ -20,8 +20,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -46,6 +48,8 @@ public final class ReferenceBoot {
     /** A boot from the snapshot takes seconds; one that falls back to a cold boot, minutes. */
     static final Duration BOOT = Duration.ofMinutes(5);
     private static final Duration READ = Duration.ofMinutes(1);
+    /** The AVD's file of what its user changed in the emulator's window: its scale among them. */
+    static final String USER_INI = "emulator-user.ini";
     /** Console ports this process handed out whose emulator the adb server does not list yet. */
     private static final Set<Integer> RESERVED = new HashSet<>();
     /**
@@ -63,13 +67,46 @@ public final class ReferenceBoot {
      * The command that starts a read-only copy of {@code recipe}'s snapshot {@code snapshot} (the reference or a layer)
      * on console port {@code port}, its gRPC on {@link EmulatorGrpc#portFor} beside it; {@code emulator} is the
      * recipe's pinned build, started with {@link Tools#env}. It draws as the recipe says ({@code -gpu}), the mode its
-     * snapshot was saved with.
+     * snapshot was saved with. It plays sound only when this PC's settings {@code pc} say so.
      */
-    public static List<String> command(Path emulator, ReferenceDevice recipe, String snapshot, int port) {
-        return List.of(emulator.toString(), "-avd", recipe.avdName(), "-port", Integer.toString(port),
-                "-grpc", Integer.toString(EmulatorGrpc.portFor(port)), "-gpu", recipe.gpu().id(),
-                "-snapshot", snapshot,
-                "-read-only", "-no-snapshot-save", "-no-boot-anim", "-no-audio");
+    public static List<String> command(Path emulator, ReferenceDevice recipe, String snapshot, int port,
+                                       PcSettings pc) {
+        List<String> command = new ArrayList<>(List.of(emulator.toString(), "-avd", recipe.avdName(),
+                "-port", Integer.toString(port), "-grpc", Integer.toString(EmulatorGrpc.portFor(port)),
+                "-gpu", recipe.gpu().id(), "-snapshot", snapshot,
+                "-read-only", "-no-snapshot-save", "-no-boot-anim"));
+        if (!pc.sound()) command.add("-no-audio");
+        return List.copyOf(command);
+    }
+
+    /**
+     * Writes {@code scale} as the {@code window.scale} of {@code recipe}'s AVD, in its {@code emulator-user.ini}, which
+     * the emulator reads as it opens its window ({@code -scale} is ignored since emulator 2.0).
+     */
+    static void windowScale(Path avdHome, ReferenceDevice recipe, PcSettings.WindowScale scale, Host host)
+            throws IOException {
+        Path file = ReferenceBuild.avdFolder(avdHome, recipe).resolve(USER_INI);
+        host.write(file, ReferenceBuild.merged(host.read(file).orElse(""),
+                List.of("window.scale=" + String.format(Locale.ROOT, "%.6f", scale.factor()))));
+    }
+
+    /**
+     * How {@code recipe}'s AVD on this PC differs from this PC's memory and cores {@code pc}: each a phrase, empty when
+     * it does not or is not built. A difference rebuilds it at its next boot that finds no copy running.
+     */
+    public static List<String> settingsDrift(ReferenceDevice recipe, PcSettings pc) {
+        try {
+            return ReferenceBuild.isBuilt(recipe) ? configDrift(AndroidSdk.avdHome(), recipe, pc, Host.REAL) : List.of();
+        } catch (IOException unread) {
+            return List.of("its config.ini was not read: " + unread.getMessage());
+        }
+    }
+
+    /** {@link PcSettings#drift} of the AVD's {@code config.ini}; a missing file is drift too. */
+    static List<String> configDrift(Path avdHome, ReferenceDevice recipe, PcSettings pc, Host host)
+            throws IOException {
+        Optional<String> config = host.read(ReferenceBuild.avdFolder(avdHome, recipe).resolve("config.ini"));
+        return config.isEmpty() ? List.of("its config.ini is missing") : pc.drift(recipe, config.get());
     }
 
     /**
@@ -82,10 +119,11 @@ public final class ReferenceBoot {
 
     /**
      * {@link #boot(ReferenceDevice, Consumer)} of the snapshot {@code snapshot}: the reference, or a layer over it
-     * ({@link Layers#newestGame}).
+     * ({@link Layers#newestGame}). This PC's settings ({@link ThisPc}) are read once, here.
      */
     public static Optional<EmulatorInstance> boot(ReferenceDevice recipe, String snapshot, Consumer<String> progress) {
-        return pinned(recipe, progress).flatMap(tools -> boot(recipe, snapshot, progress, tools.sdk(),
+        Optional<PcSettings> pc = ThisPc.read();
+        return pinned(recipe, progress).flatMap(tools -> boot(recipe, snapshot, pc, progress, tools.sdk(),
                 tools.emulator(), tools.adb(), tools.avdHome(), Host.REAL, Fleet.REAL));
     }
 
@@ -101,10 +139,23 @@ public final class ReferenceBoot {
             return false;
         }
         try {
+            AVD.readLock().lockInterruptibly();
+            try {
+                windowScale(tools.get().avdHome(), recipe, ThisPc.settings().scale(), Host.REAL);
+            } catch (IOException unwritten) {
+                // the window opens at the emulator's own size: no reason to refuse the start
+                Diag.log("[Reference] window scale not written: " + unwritten.getMessage());
+            } finally {
+                AVD.readLock().unlock();
+            }
             Spawn.detached(command, tools.get().env());
             return true;
         } catch (IOException e) {
             failed(progress, "The reference device did not start: " + e.getMessage());
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            failed(progress, "The reference device's start was stopped");
             return false;
         }
     }
@@ -138,7 +189,7 @@ public final class ReferenceBoot {
         /** The console ports of every copy of {@code avd} running now. */
         Set<Integer> running(String avd);
 
-        ReferenceBuild.Result rebuild(ReferenceDevice recipe, Consumer<String> progress);
+        ReferenceBuild.Result rebuild(ReferenceDevice recipe, PcSettings pc, Consumer<String> progress);
 
         Fleet REAL = new Fleet() {
             @Override
@@ -170,8 +221,8 @@ public final class ReferenceBoot {
             }
 
             @Override
-            public ReferenceBuild.Result rebuild(ReferenceDevice recipe, Consumer<String> progress) {
-                return ReferenceBuild.build(recipe, CpuAbi.host(), step -> progress.accept(step.displayName()));
+            public ReferenceBuild.Result rebuild(ReferenceDevice recipe, PcSettings pc, Consumer<String> progress) {
+                return ReferenceBuild.build(recipe, CpuAbi.host(), pc, step -> progress.accept(step.displayName()));
             }
         };
     }
@@ -188,20 +239,49 @@ public final class ReferenceBoot {
     /** The copy did not come up, and a rebuild would not change that. */
     record Failed(String why) implements Attempt {}
 
-    static Optional<EmulatorInstance> boot(ReferenceDevice recipe, String snapshot, Consumer<String> progress,
-                                           Path sdk, Path emulator, Path adb, Path avdHome, Host host, Fleet fleet) {
+    static Optional<EmulatorInstance> boot(ReferenceDevice recipe, String snapshot, PcSettings pc,
+                                           Consumer<String> progress, Path sdk, Path emulator, Path adb, Path avdHome,
+                                           Host host, Fleet fleet) {
+        return boot(recipe, snapshot, Optional.of(pc), progress, sdk, emulator, adb, avdHome, host, fleet);
+    }
+
+    /**
+     * The boot, {@code read} this PC's settings, empty when they could not be read: then the device boots as it was
+     * built, and is never rebuilt for differing from settings nobody knows.
+     */
+    static Optional<EmulatorInstance> boot(ReferenceDevice recipe, String snapshot, Optional<PcSettings> read,
+                                           Consumer<String> progress, Path sdk, Path emulator, Path adb, Path avdHome,
+                                           Host host, Fleet fleet) {
         Objects.requireNonNull(progress, "progress");
+        PcSettings pc = read.orElseGet(PcSettings::defaults);
         try {
             int seen = REBUILDS.get();
             if (!ReferenceBuild.isBuilt(recipe, avdHome)
-                    && !rebuild(recipe, avdHome, "this PC has not built it yet", seen, progress, fleet)) {
+                    && !rebuild(recipe, pc, avdHome, "this PC has not built it yet", seen, progress, fleet)) {
                 return Optional.empty();
             }
+            // A snapshot loads only with the memory and cores it was saved with: a change of this PC's, or a hand-edited
+            // config.ini, rebuilds first. While other copies run, this one boots as they do, on the old ones: the
+            // rebuild waits for a boot that finds none running.
             seen = REBUILDS.get();
-            Attempt first = attempt(recipe, snapshot, progress, sdk, emulator, adb, avdHome, host, fleet);
+            List<String> tuned = read.isEmpty() ? List.of() : configDrift(avdHome, recipe, pc, host);
+            if (!tuned.isEmpty()) {
+                String why = "this PC's settings changed: " + String.join("; ", tuned);
+                boolean rebuilt = fleet.running(recipe.avdName()).isEmpty()
+                        && rebuild(recipe, pc, avdHome, why, seen, progress, fleet);
+                // Not rebuilt: other copies run (perhaps one started meanwhile), or the rebuild failed. A device still
+                // built boots on its old settings; one the failed rebuild took away does not boot.
+                if (!rebuilt) {
+                    if (!ReferenceBuild.isBuilt(recipe, avdHome)) return Optional.empty();
+                    progress.accept("The reference device " + recipe.displayName() + " is rebuilt once no run uses "
+                            + "it (" + why + "); this run starts on its old settings");
+                }
+            }
+            seen = REBUILDS.get();
+            Attempt first = attempt(recipe, snapshot, pc, progress, sdk, emulator, adb, avdHome, host, fleet);
             if (first instanceof Drifted(String why)) {
-                if (!rebuild(recipe, avdHome, why, seen, progress, fleet)) return Optional.empty();
-                Attempt again = attempt(recipe, snapshot, progress, sdk, emulator, adb, avdHome, host, fleet);
+                if (!rebuild(recipe, pc, avdHome, why, seen, progress, fleet)) return Optional.empty();
+                Attempt again = attempt(recipe, snapshot, pc, progress, sdk, emulator, adb, avdHome, host, fleet);
                 if (again instanceof Drifted(String still)) {
                     return failed(progress, "The reference device " + recipe.displayName()
                             + " is still not itself after a rebuild: " + still);
@@ -222,9 +302,8 @@ public final class ReferenceBoot {
     }
 
     /** One copy booted and checked; stopped again unless it is {@link Up}. */
-    private static Attempt attempt(ReferenceDevice recipe, String snapshot, Consumer<String> progress, Path sdk,
-                                   Path emulator,
-                                   Path adb, Path avdHome, Host host, Fleet fleet)
+    private static Attempt attempt(ReferenceDevice recipe, String snapshot, PcSettings pc, Consumer<String> progress,
+                                   Path sdk, Path emulator, Path adb, Path avdHome, Host host, Fleet fleet)
             throws IOException, InterruptedException {
         // A rebuild takes the layers with it: a game layer gone is installed again, not booted cold.
         if (!Files.isDirectory(snapshotFolder(avdHome, recipe, snapshot))) {
@@ -238,7 +317,8 @@ public final class ReferenceBoot {
         try {
             Tools tools = new Tools(sdk, null, null, emulator, adb, avdHome, port, EmulatorGrpc.portFor(port));
             progress.accept("Starting the reference device " + recipe.displayName() + "…");
-            Started started = host.start(command(emulator, recipe, snapshot, port), tools.env());
+            windowScale(avdHome, recipe, pc.scale(), host);
+            Started started = host.start(command(emulator, recipe, snapshot, port, pc), tools.env());
             Attempt result = null;
             try {
                 // A copy that dies is no proof against the snapshot (no KVM, a port taken meanwhile): an incompatible
@@ -300,11 +380,12 @@ public final class ReferenceBoot {
      * Rebuilds {@code recipe} because of {@code why}; whether it now is built. A rebuild another run finished since this
      * one read {@code seen} counts as its own: it boots again on that.
      */
-    private static boolean rebuild(ReferenceDevice recipe, Path avdHome, String why, int seen,
+    private static boolean rebuild(ReferenceDevice recipe, PcSettings pc, Path avdHome, String why, int seen,
                                    Consumer<String> progress, Fleet fleet) throws InterruptedException {
         AVD.writeLock().lockInterruptibly();
         try {
             if (REBUILDS.get() != seen && ReferenceBuild.isBuilt(recipe, avdHome)) return true;
+            // A rebuild starts the AVD afresh: its game layers go with it, and each game is installed again.
             Set<Integer> others = fleet.running(recipe.avdName());
             if (!others.isEmpty()) {
                 progress.accept("The reference device " + recipe.displayName() + " needs a rebuild (" + why
@@ -313,7 +394,7 @@ public final class ReferenceBoot {
             }
             progress.accept("Rebuilding the reference device " + recipe.displayName() + ": " + why);
             Diag.log("[Reference] rebuilding " + recipe.avdName() + ": " + why);
-            return switch (fleet.rebuild(recipe, progress)) {
+            return switch (fleet.rebuild(recipe, pc, progress)) {
                 case ReferenceBuild.Built built -> {
                     REBUILDS.incrementAndGet();
                     yield true;
