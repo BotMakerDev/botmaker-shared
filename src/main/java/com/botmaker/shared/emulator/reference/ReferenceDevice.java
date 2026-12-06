@@ -16,7 +16,9 @@ import java.util.Optional;
 /**
  * One version of a reference device: the recipe BotMaker builds an AVD from on each PC, so a bot's screen map holds on
  * every PC (spec {@code 2026-12-05-reference-device-design.md}). Every value that changes how an app draws is here; a
- * change to one is a new version, never an edit of this one. Only RAM, cores and the GPU mode may be tuned per PC.
+ * change to one is a new version, never an edit of this one. Only RAM and cores may be tuned per PC. How it draws is the
+ * bot author's renderer ({@link #drawnBy}): each GPU mode is an AVD of its own, with its own snapshot and game layers,
+ * since a snapshot holds the GPU mode it was saved with.
  *
  * @param id          what the version is known by in a bot and on disk, {@code android-34}
  * @param version     the recipe's version, from 1
@@ -25,7 +27,7 @@ import java.util.Optional;
  * @param screen      the display's size and density
  * @param ramMb       the memory, in megabytes
  * @param cores       the processor cores
- * @param gpu         how the emulator draws
+ * @param gpu         how the emulator draws: {@link Gpu#SWIFTSHADER} in every recipe, {@link #drawnBy} for the other
  * @param locale      the system language, a BCP 47 tag
  * @param timezone    the time zone, an IANA id
  * @param settings    the Android settings it holds, each read back before the snapshot is saved
@@ -48,14 +50,17 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
         settings = List.copyOf(settings);
     }
 
-    /** The AVD's name, {@code BotMaker_android-34_v1}: what {@code emulator -avd} takes and the folder it lives in. */
+    /**
+     * The AVD's name, {@code BotMaker_android-34_v1}, {@code BotMaker_android-34_v1_fast} drawn by the graphics card:
+     * what {@code emulator -avd} takes and the folder it lives in.
+     */
     public String avdName() {
-        return "BotMaker_" + id + "_v" + version;
+        return "BotMaker_" + id + "_v" + version + gpu.avdSuffix;
     }
 
-    /** What a person reads, {@code android-34 v1}. */
+    /** What a person reads, {@code android-34 v1}, {@code android-34 v1 fast} drawn by the graphics card. */
     public String displayName() {
-        return id + " v" + version;
+        return id + " v" + version + (gpu == Gpu.HOST ? " fast" : "");
     }
 
     /** The image for a PC of processor kind {@code abi}; empty when the recipe has none for it. */
@@ -63,8 +68,17 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
         return Optional.ofNullable(images.get(abi));
     }
 
-    /** The same recipe with this PC's own memory, cores and GPU mode: the only values a user may change. */
-    public ReferenceDevice tunedTo(int ramMb, int cores, Gpu gpu) {
+    /** The same recipe with this PC's own memory and cores: the only values a user may change. */
+    public ReferenceDevice tunedTo(int ramMb, int cores) {
+        return new ReferenceDevice(id, version, images, emulator, screen, ramMb, cores, gpu, locale, timezone,
+                settings);
+    }
+
+    /**
+     * The same recipe drawn by {@code gpu}, the renderer the bot's author picked: an AVD of its own
+     * ({@link #avdName}), never a mode switched on the same one.
+     */
+    public ReferenceDevice drawnBy(Gpu gpu) {
         return new ReferenceDevice(id, version, images, emulator, screen, ramMb, cores, gpu, locale, timezone,
                 settings);
     }
@@ -108,17 +122,19 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
     /** How the emulator draws, as {@code -gpu} and {@code hw.gpu.mode} name it. */
     public enum Gpu {
         /** In software: the same pixels on every PC, slower. */
-        SWIFTSHADER("swiftshader_indirect", "Software (same on every PC)"),
+        SWIFTSHADER("swiftshader_indirect", "Software (same on every PC)", ""),
         /** On the PC's graphics card: faster, its antialiasing and colours vary by card. */
-        HOST("host", "Graphics card (faster)"),
-        UNKNOWN("unknown", "Unknown");
+        HOST("host", "Graphics card (faster)", "_fast"),
+        UNKNOWN("unknown", "Unknown", "_unknown");
 
         private final String id;
         private final String displayName;
+        private final String avdSuffix;
 
-        Gpu(String id, String displayName) {
+        Gpu(String id, String displayName, String avdSuffix) {
             this.id = id;
             this.displayName = displayName;
+            this.avdSuffix = avdSuffix;
         }
 
         public String id() {

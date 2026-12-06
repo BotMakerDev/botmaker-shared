@@ -103,11 +103,9 @@ public final class Layers {
         return versions.isEmpty() ? Optional.empty() : Optional.of(gameSnapshot(packageName, versions.getLast()));
     }
 
-    /** The reference {@code instance} is a copy of; empty for any other device. */
+    /** The reference {@code instance} is a copy of, drawn as its AVD is; empty for any other device. */
     public static Optional<ReferenceDevice> referenceOf(EmulatorInstance instance) {
-        ReferenceDevices reference = instance == null ? ReferenceDevices.UNKNOWN
-                : ReferenceDevices.byAvdName(instance.name());
-        return reference == ReferenceDevices.UNKNOWN ? Optional.empty() : Optional.of(reference.recipe());
+        return instance == null ? Optional.empty() : ReferenceDevices.ofAvd(instance.name());
     }
 
     /**
@@ -314,8 +312,8 @@ public final class Layers {
      */
     static List<String> writableCommand(Path emulator, ReferenceDevice recipe, String snapshot, int port) {
         return List.of(emulator.toString(), "-avd", recipe.avdName(), "-port", Integer.toString(port),
-                "-grpc", Integer.toString(EmulatorGrpc.portFor(port)), "-snapshot", snapshot, "-no-snapshot-save",
-                "-no-boot-anim", "-no-audio");
+                "-grpc", Integer.toString(EmulatorGrpc.portFor(port)), "-gpu", recipe.gpu().id(), "-snapshot",
+                snapshot, "-no-snapshot-save", "-no-boot-anim", "-no-audio");
     }
 
     private static Failed failed(String why) {

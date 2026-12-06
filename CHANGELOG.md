@@ -14,6 +14,12 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A reference drawn by the graphics card is an AVD of its own** (2026-12-06): `ReferenceDevice.drawnBy(Gpu)` gives
+  the recipe drawn in another GPU mode, and its `avdName()` says so (`BotMaker_android-34_v1_fast` for `Gpu.HOST`),
+  with its own snapshot, fingerprint and game layers, since a snapshot holds the mode it was saved with.
+  `ReferenceDevices.byAvdName` is gone for `ofAvd(avd)`, which answers the recipe drawn as the AVD's name says.
+  `tunedTo` takes RAM and cores only. Every start of a reference (the build's cold boot, a read-only copy, the
+  writable boot of a game layer) passes `-gpu` from its recipe.
 - **The reference device's pinned emulator build** (2026-12-06): `ReferenceDevice.minEmulator` is gone for
   `emulator`, an `EmulatorBuild` (version, Google's build id, and per `HostPlatform` the zip's sha256 and size).
   `ANDROID_34_V1` pins 37.2.13, build 16740729, for Linux x64, Windows x64 and macOS (Apple silicon and Intel); Linux

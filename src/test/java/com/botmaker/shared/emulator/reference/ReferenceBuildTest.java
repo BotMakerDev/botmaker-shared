@@ -43,7 +43,8 @@ class ReferenceBuildTest {
                 BuildStep.COLD_BOOT, BuildStep.APPLY_SETTINGS, BuildStep.FIRST_RUN, BuildStep.READ_BACK,
                 BuildStep.SAVE_SNAPSHOT, BuildStep.WRITE_FINGERPRINT), steps);
         assertTrue(host.ran("avdmanager create avd -n BotMaker_android-34_v1 -k " + PACKAGE));
-        assertTrue(host.ran("emulator -avd BotMaker_android-34_v1 -port 5560 -grpc 8560 -no-snapshot-load"));
+        assertTrue(host.ran("emulator -avd BotMaker_android-34_v1 -port 5560 -grpc 8560 -gpu swiftshader_indirect"
+                + " -no-snapshot-load"));
         assertTrue(host.ran("shell settings put global window_animation_scale 0"));
         assertTrue(host.ran("shell cmd uimode night no"));
         assertTrue(host.ran("enable-exclusive --category com.android.internal.systemui.navbar.threebutton"));

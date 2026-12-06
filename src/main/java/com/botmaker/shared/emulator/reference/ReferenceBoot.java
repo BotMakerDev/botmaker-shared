@@ -62,11 +62,13 @@ public final class ReferenceBoot {
     /**
      * The command that starts a read-only copy of {@code recipe}'s snapshot {@code snapshot} (the reference or a layer)
      * on console port {@code port}, its gRPC on {@link EmulatorGrpc#portFor} beside it; {@code emulator} is the
-     * recipe's pinned build, started with {@link Tools#env}.
+     * recipe's pinned build, started with {@link Tools#env}. It draws as the recipe says ({@code -gpu}), the mode its
+     * snapshot was saved with.
      */
     public static List<String> command(Path emulator, ReferenceDevice recipe, String snapshot, int port) {
         return List.of(emulator.toString(), "-avd", recipe.avdName(), "-port", Integer.toString(port),
-                "-grpc", Integer.toString(EmulatorGrpc.portFor(port)), "-snapshot", snapshot,
+                "-grpc", Integer.toString(EmulatorGrpc.portFor(port)), "-gpu", recipe.gpu().id(),
+                "-snapshot", snapshot,
                 "-read-only", "-no-snapshot-save", "-no-boot-anim", "-no-audio");
     }
 

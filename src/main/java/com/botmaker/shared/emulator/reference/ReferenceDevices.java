@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 import static com.botmaker.shared.emulator.reference.DeviceSetting.Namespace.GLOBAL;
 import static com.botmaker.shared.emulator.reference.DeviceSetting.Namespace.SECURE;
@@ -104,10 +105,15 @@ public enum ReferenceDevices {
         return recipe;
     }
 
-    /** The version whose AVD is named {@code avd} ({@code BotMaker_android-34_v1}); {@link #UNKNOWN} for any other AVD. */
-    public static ReferenceDevices byAvdName(String avd) {
-        return Arrays.stream(values()).filter(ref -> ref != UNKNOWN && ref.recipe.avdName().equals(avd))
-                .findFirst().orElse(UNKNOWN);
+    /**
+     * The recipe whose AVD is named {@code avd}, drawn as its name says ({@code BotMaker_android-34_v1} in software,
+     * {@code BotMaker_android-34_v1_fast} by the graphics card); empty for any other AVD.
+     */
+    public static Optional<ReferenceDevice> ofAvd(String avd) {
+        return Arrays.stream(values()).filter(ref -> ref != UNKNOWN)
+                .flatMap(ref -> Arrays.stream(Gpu.values()).filter(gpu -> gpu != Gpu.UNKNOWN)
+                        .map(gpu -> ref.recipe.drawnBy(gpu)))
+                .filter(recipe -> recipe.avdName().equals(avd)).findFirst();
     }
 
     /** The version named {@code id}; {@link #UNKNOWN} for one this build doesn't know, never a throw. */

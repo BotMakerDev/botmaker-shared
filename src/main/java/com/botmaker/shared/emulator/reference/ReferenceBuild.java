@@ -272,7 +272,8 @@ public final class ReferenceBuild {
 
             progress.accept(BuildStep.COLD_BOOT);
             Started emulator = host.start(List.of(tools.emulator().toString(), "-avd", recipe.avdName(), "-port",
-                    Integer.toString(tools.port()), "-grpc", Integer.toString(tools.grpcPort()), "-no-snapshot-load", "-no-snapshot-save", "-no-boot-anim",
+                    Integer.toString(tools.port()), "-grpc", Integer.toString(tools.grpcPort()), "-gpu",
+                    recipe.gpu().id(), "-no-snapshot-load", "-no-snapshot-save", "-no-boot-anim",
                     "-no-window", "-no-audio", "-change-locale", recipe.locale(), "-timezone", recipe.timezone()),
                     tools.env());
             try {

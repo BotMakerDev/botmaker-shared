@@ -11,9 +11,11 @@ import com.botmaker.shared.emulator.reference.ReferenceDevice.HostPlatform;
 import com.botmaker.shared.platform.Os;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -45,13 +47,31 @@ class ReferenceDeviceTest {
     }
 
     @Test
-    void tuningChangesOnlyMemoryCoresAndGpu() {
-        ReferenceDevice tuned = V1.tunedTo(8192, 8, Gpu.HOST);
+    void tuningChangesOnlyMemoryAndCores() {
+        ReferenceDevice tuned = V1.tunedTo(8192, 8);
 
         assertEquals(V1.avdName(), tuned.avdName());
         assertEquals(V1.settings(), tuned.settings());
         assertEquals(V1.screen(), tuned.screen());
-        assertTrue(AvdIni.lines(tuned, CpuAbi.X86_64).contains("hw.gpu.mode=host"));
+        assertEquals(Gpu.SWIFTSHADER, tuned.gpu());
+    }
+
+    /** FAST is an AVD of its own: its own name, snapshot and game layers, its config drawing on the graphics card. */
+    @Test
+    void eachRendererHasItsOwnSnapshot() {
+        ReferenceDevice fast = V1.drawnBy(Gpu.HOST);
+
+        assertEquals("BotMaker_android-34_v1_fast", fast.avdName());
+        assertEquals("android-34 v1 fast", fast.displayName());
+        assertEquals(V1.settings(), fast.settings());
+        assertTrue(AvdIni.lines(fast, CpuAbi.X86_64).contains("hw.gpu.mode=host"));
+        Path home = Path.of("/avd");
+        assertNotEquals(ReferenceBoot.snapshotFolder(home, V1, ReferenceBuild.SNAPSHOT),
+                ReferenceBoot.snapshotFolder(home, fast, ReferenceBuild.SNAPSHOT));
+        assertEquals(fast, ReferenceDevices.ofAvd("BotMaker_android-34_v1_fast").orElseThrow());
+        assertEquals(V1, ReferenceDevices.ofAvd("BotMaker_android-34_v1").orElseThrow());
+        assertTrue(ReferenceDevices.ofAvd("BotMaker_android-34_v1_unknown").isEmpty());
+        assertTrue(ReferenceDevices.ofAvd("Pixel_7").isEmpty());
     }
 
     @Test

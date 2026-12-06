@@ -160,8 +160,22 @@ class ReferenceBootTest {
         List<String> command = ReferenceBoot.command(EMULATOR, RECIPE, ReferenceBuild.SNAPSHOT, 5556);
 
         assertEquals(List.of(EMULATOR.toString(), "-avd", "BotMaker_android-34_v1", "-port", "5556", "-grpc", "8556",
-                "-snapshot", "reference", "-read-only", "-no-snapshot-save", "-no-boot-anim", "-no-audio"), command);
+                "-gpu", "swiftshader_indirect", "-snapshot", "reference", "-read-only", "-no-snapshot-save",
+                "-no-boot-anim", "-no-audio"), command);
         assertFalse(command.contains("-no-snapshot-load") || command.contains("-wipe-data"));
+    }
+
+    /** FAST boots its own AVD on the graphics card: the boot's -gpu is the renderer's, never the software one. */
+    @Test
+    void fastBootsTheHostGpu() {
+        ReferenceDevice fast = RECIPE.drawnBy(ReferenceDevice.Gpu.HOST);
+
+        List<String> command = ReferenceBoot.command(EMULATOR, fast, ReferenceBuild.SNAPSHOT, 5556);
+
+        assertEquals("BotMaker_android-34_v1_fast", command.get(command.indexOf("-avd") + 1));
+        assertEquals("host", command.get(command.indexOf("-gpu") + 1));
+        List<String> writable = Layers.writableCommand(EMULATOR, fast, ReferenceBuild.SNAPSHOT, 5556);
+        assertEquals("host", writable.get(writable.indexOf("-gpu") + 1));
     }
 
     /** A copy starts on the recipe's pinned build in the cache, told where the SDK and the AVDs are. */

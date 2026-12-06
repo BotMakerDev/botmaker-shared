@@ -3,9 +3,11 @@
 
 package com.botmaker.shared.emulator;
 
+import com.botmaker.shared.emulator.reference.ReferenceDevice;
 import com.botmaker.shared.emulator.reference.ReferenceDevices;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * A single, discovered Android surface: which product it belongs to, its user-facing name, {@link #adb()} —
@@ -108,9 +110,9 @@ public record EmulatorInstance(PlatformId platformId, String name, AdbEndpoint a
      * what a saved reference that knows only a name can honestly say instead.
      */
     public String caption() {
-        ReferenceDevices reference = platformId == PlatformId.AVD ? ReferenceDevices.byAvdName(name)
-                : ReferenceDevices.UNKNOWN;
-        if (reference != ReferenceDevices.UNKNOWN) return "Reference device: " + reference.recipe().displayName();
+        Optional<ReferenceDevice> reference = platformId == PlatformId.AVD ? ReferenceDevices.ofAvd(name)
+                : Optional.empty();
+        if (reference.isPresent()) return "Reference device: " + reference.get().displayName();
         return brand() + ": " + (name == null || name.isBlank() ? "(any)" : name);
     }
 

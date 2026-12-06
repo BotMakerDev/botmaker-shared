@@ -6,6 +6,7 @@ package com.botmaker.shared.emulator;
 import com.botmaker.shared.emulator.reference.EmulatorDownload;
 import com.botmaker.shared.emulator.reference.ReferenceBoot;
 import com.botmaker.shared.emulator.reference.ReferenceBuild;
+import com.botmaker.shared.emulator.reference.ReferenceDevice;
 import com.botmaker.shared.emulator.reference.ReferenceDevices;
 import com.botmaker.shared.platform.Os;
 
@@ -78,14 +79,14 @@ public final class AvdPlatform implements EmulatorPlatform {
     public boolean isInstalled() {
         // A reference AVD runs on BotMaker's own emulator build: it needs no emulator package in the SDK.
         return AndroidSdk.emulator().isPresent() || avds(AndroidSdk.avdHome()).stream()
-                .anyMatch(avd -> ReferenceDevices.byAvdName(avd) != ReferenceDevices.UNKNOWN);
+                .anyMatch(avd -> ReferenceDevices.ofAvd(avd).isPresent());
     }
 
     @Override
     public List<EmulatorInstance> discover() {
         Optional<Path> emulator = AndroidSdk.emulator();
         List<String> avds = avds(AndroidSdk.avdHome()).stream()
-                .filter(avd -> emulator.isPresent() || ReferenceDevices.byAvdName(avd) != ReferenceDevices.UNKNOWN)
+                .filter(avd -> emulator.isPresent() || ReferenceDevices.ofAvd(avd).isPresent())
                 .toList();
         if (avds.isEmpty()) return List.of();
         List<AdbTools.ServerDevice> devices = AdbTools.devices();
@@ -261,9 +262,9 @@ public final class AvdPlatform implements EmulatorPlatform {
      */
     public static EmulatorInstance instance(String avd, int port, EmulatorState state, Path emulator, Path adb) {
         String serial = SERIAL_PREFIX + port;
-        ReferenceDevices reference = ReferenceDevices.byAvdName(avd);
-        List<String> launch = reference != ReferenceDevices.UNKNOWN
-                ? ReferenceBoot.command(EmulatorDownload.path(reference.recipe().emulator()), reference.recipe(),
+        Optional<ReferenceDevice> reference = ReferenceDevices.ofAvd(avd);
+        List<String> launch = reference.isPresent()
+                ? ReferenceBoot.command(EmulatorDownload.path(reference.get().emulator()), reference.get(),
                 ReferenceBuild.SNAPSHOT, port)
                 : emulator == null ? List.of()
                 : List.of(emulator.toString(), "-avd", avd, "-port", Integer.toString(port));
