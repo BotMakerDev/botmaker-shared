@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntPredicate;
+import java.util.function.ToIntFunction;
 import java.util.stream.Stream;
 
 /**
@@ -91,10 +92,61 @@ public final class AvdPlatform implements EmulatorPlatform {
                 .toList();
         if (avds.isEmpty()) return List.of();
         List<AdbTools.ServerDevice> devices = AdbTools.devices();
-        Map<String, Integer> byArgs = runningByArgs(emulatorCommandLines());
+        List<List<String>> lines = emulatorCommandLines();
+        Map<String, Integer> byArgs = runningByArgs(lines);
         Path adb = AdbTools.binary().map(File::toPath).orElse(null);
-        return instances(avds, byArgs, devices, namesOf(devices, byArgs), AvdPlatform::free, emulator.orElse(null),
-                adb);
+        int copies = ThisPc.settings().copies();
+        Slots slots = slots(avds, lines, byArgs, namesOf(devices, byArgs),
+                avd -> ReferenceDevices.ofAvd(avd).isPresent() ? copies : 1);
+        return instances(slots.names(), slots.byArgs(), devices, slots.nameBySerial(), AvdPlatform::free,
+                emulator.orElse(null), adb);
+    }
+
+    /** The instances to list, as {@link #instances} takes them. */
+    record Slots(List<String> names, Map<String, Integer> byArgs, Map<String, String> nameBySerial) {}
+
+    /**
+     * Each AVD by its name, but a reference AVD this PC runs several copies of at once as that many
+     * ({@link ReferenceDevices#copyName}), each running copy given the slot its port comes in, in port order, and a
+     * copy named by its serial alone the first slot with no port.
+     *
+     * @param copies how many copies of an AVD to list: 1 lists it as it is
+     */
+    static Slots slots(List<String> avds, List<List<String>> lines, Map<String, Integer> byArgs,
+                       Map<String, String> nameBySerial, ToIntFunction<String> copies) {
+        List<String> names = new ArrayList<>();
+        Map<String, Integer> args = new HashMap<>();
+        Map<String, String> serials = new HashMap<>(nameBySerial);
+        for (String avd : avds) {
+            int wanted = copies.applyAsInt(avd);
+            if (wanted <= 1) {
+                names.add(avd);
+                if (byArgs.containsKey(avd)) args.put(avd, byArgs.get(avd));
+                continue;
+            }
+            List<Integer> ports = portsOf(lines, avd).stream().filter(port -> port > 0).sorted().toList();
+            int count = Math.max(wanted, ports.size());
+            Map<Integer, String> slotOf = new HashMap<>();
+            List<String> portless = new ArrayList<>();
+            for (int copy = 1; copy <= count; copy++) {
+                String name = ReferenceDevices.copyName(avd, copy);
+                names.add(name);
+                if (copy <= ports.size()) {
+                    args.put(name, ports.get(copy - 1));
+                    slotOf.put(ports.get(copy - 1), name);
+                } else {
+                    portless.add(name);
+                }
+            }
+            nameBySerial.forEach((serial, named) -> {
+                if (!named.equals(avd)) return;
+                String slot = slotOf.get(serialPort(serial));
+                if (slot == null && !portless.isEmpty()) slot = portless.removeFirst();
+                if (slot == null) serials.remove(serial);
+                else serials.put(serial, slot);
+            });
+        }
+        return new Slots(List.copyOf(names), Map.copyOf(args), Map.copyOf(serials));
     }
 
     @Override
@@ -263,6 +315,7 @@ public final class AvdPlatform implements EmulatorPlatform {
      */
     public static EmulatorInstance instance(String avd, int port, EmulatorState state, Path emulator, Path adb) {
         String serial = SERIAL_PREFIX + port;
+        // A copy of a reference is listed by its copy's name and started on its AVD.
         Optional<ReferenceDevice> reference = ReferenceDevices.ofAvd(avd);
         List<String> launch = reference.isPresent()
                 ? ReferenceBoot.command(EmulatorDownload.path(reference.get().emulator()), reference.get(),

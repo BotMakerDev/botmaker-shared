@@ -46,6 +46,26 @@ class PcSettingsTest {
     }
 
     @Test
+    void copiesAreOneByDefaultAndBounded() {
+        assertEquals(1, PcSettings.defaults().copies());
+        assertEquals(1, new PcSettings(0, 0, WindowScale.P75, false).copies());
+        assertEquals(1, new PcSettings(0, 0, WindowScale.P75, false, 0).copies());
+        assertEquals(PcSettings.MAX_COPIES, new PcSettings(0, 0, WindowScale.P75, false, 99).copies());
+        assertEquals(3, new PcSettings(0, 0, WindowScale.P75, false, 3).fittedTo(PC).copies());
+    }
+
+    @Test
+    void aCopyIsNamedAfterItsAvdAndReadsAsIt() {
+        String avd = "BotMaker_android-34_v1";
+        assertEquals(avd, ReferenceDevices.copyName(avd, 1));
+        assertEquals(avd + " #2", ReferenceDevices.copyName(avd, 2));
+        assertEquals(avd, ReferenceDevices.avdOf(avd + " #2"));
+        assertEquals("Pixel #x", ReferenceDevices.avdOf("Pixel #x"));
+        assertEquals(ReferenceDevices.ofAvd(avd), ReferenceDevices.ofAvd(avd + " #3"));
+        assertTrue(ReferenceDevices.ofAvd(avd + " #3").isPresent());
+    }
+
+    @Test
     void scaleIdsAreTotal() {
         assertEquals(WindowScale.P50, WindowScale.fromId("50"));
         assertEquals(WindowScale.P100, WindowScale.fromId("100"));

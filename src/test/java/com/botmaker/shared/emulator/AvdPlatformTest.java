@@ -107,6 +107,46 @@ class AvdPlatformTest {
         assertEquals(Set.of(-1), AvdPlatform.portsOf(List.of(List.of("/sdk/emulator/emulator", "@Ref")), "Ref"));
     }
 
+    /** A reference allowed two copies lists two places: the running copy where it runs, the other planned beside it. */
+    @Test
+    void aReferenceAllowedTwoCopiesListsTwoInstances() {
+        String ref = "BotMaker_android-34_v1";
+        List<List<String>> lines = List.of(List.of("/emu/emulator", "-avd", ref, "-port", "5556"));
+        AvdPlatform.Slots slots = AvdPlatform.slots(List.of("Pixel_7", ref), lines, Map.of(ref, 5556),
+                Map.of("emulator-5556", ref), avd -> avd.equals(ref) ? 2 : 1);
+
+        assertEquals(List.of("Pixel_7", ref, ref + " #2"), slots.names());
+        assertEquals(Map.of(ref, 5556), slots.byArgs());
+        assertEquals(Map.of("emulator-5556", ref), slots.nameBySerial());
+
+        List<EmulatorInstance> found = AvdPlatform.instances(slots.names(), slots.byArgs(),
+                List.of(new AdbTools.ServerDevice("emulator-5556", "device", "sdk_gphone64", false)),
+                slots.nameBySerial(), p -> true, EMULATOR, ADB);
+        assertEquals(List.of("emulator-5554", "emulator-5556", "emulator-5558"),
+                found.stream().map(EmulatorInstance::endpoint).toList());
+        assertEquals(List.of(EmulatorState.STOPPED, EmulatorState.RUNNING, EmulatorState.STOPPED),
+                found.stream().map(EmulatorInstance::state).toList());
+        assertTrue(String.join(" ", found.get(2).launchCommand()).contains("-avd " + ref + " -port 5558"),
+                "the second copy boots the same AVD on its own port: " + found.get(2).launchCommand());
+    }
+
+    /** Two copies running fill both slots by port; a reference left at one copy lists as it always did. */
+    @Test
+    void runningCopiesFillTheSlotsInPortOrder() {
+        String ref = "BotMaker_android-34_v1";
+        List<List<String>> lines = List.of(List.of("/emu/emulator", "-avd", ref, "-port", "5560"),
+                List.of("/emu/emulator", "-avd", ref, "-port", "5556"));
+        AvdPlatform.Slots two = AvdPlatform.slots(List.of(ref), lines, Map.of(ref, 5560),
+                Map.of("emulator-5556", ref, "emulator-5560", ref), avd -> 2);
+
+        assertEquals(Map.of(ref, 5556, ref + " #2", 5560), two.byArgs());
+        assertEquals(Map.of("emulator-5556", ref, "emulator-5560", ref + " #2"), two.nameBySerial());
+
+        AvdPlatform.Slots one = AvdPlatform.slots(List.of(ref), lines, Map.of(ref, 5560), Map.of(), avd -> 1);
+        assertEquals(List.of(ref), one.names());
+        assertEquals(Map.of(ref, 5560), one.byArgs());
+    }
+
     /** Where each runs: its process's port, else the serial that names it; a stopped one at a port nobody holds. */
     @Test
     void runningOnesWhereTheyRunStoppedOnesBesideThem() {

@@ -14,6 +14,13 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- Copies of a reference device (2026-12-06, plan `2026-12-06-reference-copies.md` phase 1): this PC's reference
+  settings gain `copies` (`PcSettings.copies`, 1 by default, at most 8), and `AvdPlatform` lists a reference AVD as
+  that many instances, `BotMaker_android-34_v1`, `BotMaker_android-34_v1 #2`…, each on a console port of its own and
+  started read-only on the one AVD. Running copies take the slots in port order. `ReferenceDevices.copyName` names a
+  copy and `ofAvd` reads a copy's name as its AVD, so every caller that finds a reference by an instance's name finds
+  it for a copy too.
+
 - **A reference build reads cmdline-tools 24's `sdkmanager`** (2026-12-06): that version hands `sdkmanager` to the
   `android` command, whose `--list_installed` spaces its columns, names `system-images/android-34/…` and gives the
   revision as `14.0.0`. The build read only the older `|` table, so it stopped with "is not installed after sdkmanager

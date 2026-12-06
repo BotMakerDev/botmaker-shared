@@ -119,14 +119,38 @@ public enum ReferenceDevices {
 
     /**
      * The recipe whose AVD is named {@code avd}, drawn as its name says ({@code BotMaker_android-34_v1} in software,
-     * {@code BotMaker_android-34_v1_fast} by the graphics card); empty for any other AVD.
+     * {@code BotMaker_android-34_v1_fast} by the graphics card); empty for any other AVD. A copy's instance name
+     * ({@link #copyName}) reads as its AVD.
      */
     public static Optional<ReferenceDevice> ofAvd(String avd) {
+        String own = avdOf(avd);
         return Arrays.stream(values()).filter(ref -> ref != UNKNOWN)
                 .flatMap(ref -> Arrays.stream(Gpu.values()).filter(gpu -> gpu != Gpu.UNKNOWN)
                         .map(gpu -> ref.recipe.drawnBy(gpu)))
-                .filter(recipe -> recipe.avdName().equals(avd)).findFirst();
+                .filter(recipe -> recipe.avdName().equals(own)).findFirst();
     }
+
+    /**
+     * The instance name of copy {@code copy} (from 1) of the reference AVD {@code avd}: the AVD's own name for the
+     * first, {@code BotMaker_android-34_v1 #2} for the second. Each copy is one more Android place, booted read-only on
+     * a port of its own, so several runs play on one reference at once.
+     */
+    public static String copyName(String avd, int copy) {
+        if (copy < 1) throw new IllegalArgumentException("a copy is counted from 1: " + copy);
+        return copy == 1 ? avd : avd + COPY + copy;
+    }
+
+    /** The AVD an instance name runs: {@code name} itself, or the AVD a {@link #copyName copy's} name is of. */
+    public static String avdOf(String name) {
+        if (name == null) return "";
+        int at = name.lastIndexOf(COPY);
+        if (at <= 0) return name;
+        String number = name.substring(at + COPY.length());
+        return !number.isEmpty() && number.chars().allMatch(Character::isDigit) ? name.substring(0, at) : name;
+    }
+
+    /** What separates a copy's number from its AVD's name. */
+    private static final String COPY = " #";
 
     /** Whether this version is retired from the offer: a new bot is never given it. */
     public boolean deprecated() {

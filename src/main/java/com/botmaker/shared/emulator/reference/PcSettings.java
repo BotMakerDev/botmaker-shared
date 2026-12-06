@@ -19,9 +19,14 @@ import java.util.OptionalInt;
  * @param ramMb the memory, in megabytes; 0 for the recipe's own
  * @param cores the processor cores; 0 for the recipe's own
  * @param scale the emulator window's size
- * @param sound whether the emulator plays sound
+ * @param sound  whether the emulator plays sound
+ * @param copies how many copies of each reference may run at once, each one more place a run is dealt
+ *               ({@link ReferenceDevices#copyName}); from 1 to {@link #MAX_COPIES}
  */
-public record PcSettings(int ramMb, int cores, WindowScale scale, boolean sound) {
+public record PcSettings(int ramMb, int cores, WindowScale scale, boolean sound, int copies) {
+
+    /** The most copies of one reference at once. */
+    public static final int MAX_COPIES = 8;
 
     /** The least memory a reference device boots with. */
     public static final int MIN_RAM_MB = 2048;
@@ -33,11 +38,17 @@ public record PcSettings(int ramMb, int cores, WindowScale scale, boolean sound)
     public PcSettings {
         if (ramMb < 0 || cores < 0) throw new IllegalArgumentException("Memory and cores cannot be negative");
         scale = scale == null ? WindowScale.P75 : scale;
+        copies = Math.clamp(copies, 1, MAX_COPIES);
     }
 
-    /** No value of this PC: the recipe's memory and cores, the window at 75 %, no sound. */
+    /** One copy of each reference at a time. */
+    public PcSettings(int ramMb, int cores, WindowScale scale, boolean sound) {
+        this(ramMb, cores, scale, sound, 1);
+    }
+
+    /** No value of this PC: the recipe's memory and cores, the window at 75 %, no sound, one copy. */
     public static PcSettings defaults() {
-        return new PcSettings(0, 0, WindowScale.P75, false);
+        return new PcSettings(0, 0, WindowScale.P75, false, 1);
     }
 
     /** The memory {@code recipe} boots with here. */
@@ -68,7 +79,7 @@ public record PcSettings(int ramMb, int cores, WindowScale scale, boolean sound)
     public PcSettings fittedTo(Limits limits) {
         int ram = ramMb == 0 ? 0 : Math.clamp(ramMb, MIN_RAM_MB, limits.maxRamMb());
         int ncore = cores == 0 ? 0 : Math.clamp(cores, MIN_CORES, Math.max(MIN_CORES, limits.cores()));
-        return new PcSettings(ram, ncore, scale, sound);
+        return new PcSettings(ram, ncore, scale, sound, copies);
     }
 
     /**
