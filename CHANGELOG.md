@@ -14,6 +14,20 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A reference build reads cmdline-tools 24's `sdkmanager`** (2026-12-06): that version hands `sdkmanager` to the
+  `android` command, whose `--list_installed` spaces its columns, names `system-images/android-34/…` and gives the
+  revision as `14.0.0`. The build read only the older `|` table, so it stopped with "is not installed after sdkmanager
+  ran" although the image was there.
+- **avdmanager is told no** (2026-12-06): with no device profile it asks whether to make a custom hardware profile
+  and throws on end of input, so the build writes `no` to it (`Spawn.run(timeout, command, input)`). The recipe's
+  `config.ini` keys stay every hardware value.
+- **A reference device draws with `swangle_indirect`** (2026-12-06): `Gpu.SWIFTSHADER` is now `Gpu.SOFTWARE`. SwiftShader's
+  own GLES (`swiftshader_indirect`, `swiftshader`) segfaults on emulator 37.2.13 and 37.3.10 under kernel 7.3 with Mesa
+  26, on every AVD, headless or windowed. ANGLE over SwiftShader's Vulkan boots, and is still software.
+- **A reference build writes and reads its settings up to three times** (2026-12-06): on the build's first boot
+  Android puts `accelerometer_rotation` back after it is written, so a read-back that differs waits 15 s and writes
+  again. `zen_mode` is set by `cmd notification set_dnd none`, since `NotificationManager` puts a written one back, and
+  `ui_night_mode` by `uimode night yes` then `no`, since `no` alone writes nothing on a fresh device.
 - **What a window shows of a reference device** (2026-12-06): `Layers.games(recipe)` lists the game layers this PC
   keeps, `ReferenceBoot.running(recipe)` counts the copies running, and `ReferenceBoot.rebuild(recipe, progress)`
   builds it afresh now with this PC's settings, refused while a copy runs.

@@ -120,10 +120,28 @@ public final class Spawn {
      */
     public static Completed run(Duration timeout, Charset charset, List<String> command)
             throws IOException, InterruptedException {
+        return run(timeout, charset, command, "");
+    }
+
+    /**
+     * As {@link #run(Duration, List)}, with {@code input} written to the child before its input is closed: the answer
+     * to a question that is no consent (avdmanager's "custom hardware profile? [no]", which throws on end of input).
+     */
+    public static Completed run(Duration timeout, List<String> command, String input)
+            throws IOException, InterruptedException {
+        return run(timeout, StandardCharsets.UTF_8, command, input);
+    }
+
+    private static Completed run(Duration timeout, Charset charset, List<String> command, String input)
+            throws IOException, InterruptedException {
         Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
-        // Nothing is ever written to it: a child that asks (sdkmanager's "Accept? (y/N)") reads end of input and goes
-        // on with its default, rather than waiting on an open pipe until the timeout.
-        p.getOutputStream().close();
+        // Nothing else is ever written to it: a child that asks (sdkmanager's "Accept? (y/N)") reads end of input and
+        // goes on with its default, rather than waiting on an open pipe until the timeout.
+        try (var in = p.getOutputStream()) {
+            in.write(input.getBytes(charset));
+        } catch (IOException gone) {
+            // the child exited without reading: what it wrote says why
+        }
         // The drain has to run off this thread. Reading to EOF here would be correct for a child that exits and
         // useless for one that doesn't: EOF arrives only when the pipe closes, so the read outlasts the timeout
         // it is supposed to be bounded by, and the caller waits for the child anyway — the hang, relocated.

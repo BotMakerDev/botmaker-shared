@@ -47,7 +47,7 @@ public enum ReferenceDevices {
                             "9e50ac521c38949d412f69250c0df9a4afa684d5be54ab4b80fc0205a73f5054", 416113219L),
                     HostPlatform.MAC_X64, new Zip(
                             "98edbbfc93418b641faceb8ab58033cdabc3f686321071dd57d461ecac58804b", 488733162L))),
-            new Screen(1080, 1920, 420), 4096, 4, Gpu.SWIFTSHADER, "en-US", "UTC",
+            new Screen(1080, 1920, 420), 4096, 4, Gpu.SOFTWARE, "en-US", "UTC",
             List.of(
                     // Look: light theme, font as made, no bold, no high contrast, no colour changes.
                     DeviceSetting.of(SECURE, "ui_night_mode", "1"),

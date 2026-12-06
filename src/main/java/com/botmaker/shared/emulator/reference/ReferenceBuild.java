@@ -53,14 +53,25 @@ public final class ReferenceBuild {
     private static final String PLAY_STORE = "com.android.vending";
     private static final Pattern UID = Pattern.compile("package:" + Pattern.quote(PLAY_STORE) + " uid:(\\d+)");
 
+    /** How many times the settings are written and read back before the build gives up. */
+    private static final int APPLY_ROUNDS = 3;
     /**
-     * Two recipe settings Android derives from state of its own, so writing them does nothing: each is set by its own
-     * command and stays in the recipe only to be read back.
+     * How long a round waits before writing again: on the build's first boot something resets
+     * {@code accelerometer_rotation} after it was written (seen on android-34, 2026-12-06), never on a later boot.
+     */
+    private static final Duration SETTLE = Duration.ofSeconds(15);
+
+    /**
+     * Three recipe settings Android derives from state of its own, so writing them does nothing: each is set by its own
+     * command and stays in the recipe only to be read back. {@code uimode night no} writes nothing when the mode already
+     * reads no, as on a fresh device, so it goes to yes first; {@code zen_mode} written is put back by
+     * {@code NotificationManager}, and {@code set_dnd none} is its 2, no interruptions (2026-12-06).
      */
     static final Map<Key, String> OWN_COMMAND = Map.of(
             new Key(Namespace.SECURE, "navigation_mode"),
             "cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton",
-            new Key(Namespace.SECURE, "ui_night_mode"), "cmd uimode night no");
+            new Key(Namespace.SECURE, "ui_night_mode"), "cmd uimode night yes && cmd uimode night no",
+            new Key(Namespace.GLOBAL, "zen_mode"), "cmd notification set_dnd none");
 
     private ReferenceBuild() {}
 
@@ -154,6 +165,12 @@ public final class ReferenceBuild {
         /** {@code command} run to its end; {@code null} past {@code timeout}. */
         Spawn.Completed run(Duration timeout, List<String> command) throws IOException, InterruptedException;
 
+        /** As {@link #run(Duration, List)}, {@code input} written to the command before its input closes. */
+        default Spawn.Completed run(Duration timeout, List<String> command, String input)
+                throws IOException, InterruptedException {
+            return run(timeout, command);
+        }
+
         /** {@code command} started and left running, {@code env} on top of this process's environment. */
         Started start(List<String> command, Map<String, String> env) throws IOException;
 
@@ -181,6 +198,12 @@ public final class ReferenceBuild {
             public Spawn.Completed run(Duration timeout, List<String> command)
                     throws IOException, InterruptedException {
                 return Spawn.run(timeout, command);
+            }
+
+            @Override
+            public Spawn.Completed run(Duration timeout, List<String> command, String input)
+                    throws IOException, InterruptedException {
+                return Spawn.run(timeout, command, input);
             }
 
             @Override
@@ -276,8 +299,10 @@ public final class ReferenceBuild {
             progress.accept(BuildStep.CREATE_AVD);
             Path avd = avdFolder(tools.avdHome(), recipe);
             // --force: the AVD is BotMaker's own, named for this recipe version, and a build always starts it afresh.
+            // No device profile (-d): the recipe's config.ini keys are every hardware value. avdmanager then asks
+            // whether to make a custom one, and throws on end of input, so it is told no (seen 2026-12-06).
             Spawn.Completed created = host.run(SHORT, List.of(tools.avdmanager().toString(), "create", "avd",
-                    "-n", recipe.avdName(), "-k", image.get().sdkPackage(), "-p", avd.toString(), "--force"));
+                    "-n", recipe.avdName(), "-k", image.get().sdkPackage(), "-p", avd.toString(), "--force"), "no\n");
             if (created == null || !created.ok()) return new Failed("The AVD was not created: " + said(created));
             Path config = avd.resolve("config.ini");
             host.write(config, merged(host.read(config).orElse(""), AvdIni.lines(recipe, abi, pc)));
@@ -349,11 +374,17 @@ public final class ReferenceBuild {
         return out.toString();
     }
 
-    /** The revision {@code sdkmanager --list_installed} gives {@code sdkPackage}, its table's second column. */
+    /**
+     * The revision {@code sdkmanager --list_installed} gives {@code sdkPackage}, its table's second column. The older
+     * tool draws the table with {@code |} and names {@code system-images;android-34;…}; cmdline-tools 24, which hands
+     * {@code sdkmanager} to the {@code android} command, spaces its columns and names {@code system-images/android-34/…}
+     * with the revision as {@code 14.0.0} (seen 2026-12-06).
+     */
     static OptionalInt revisionIn(String listed, String sdkPackage) {
+        String slashed = sdkPackage.replace(';', '/');
         for (String line : listed.split("\\R")) {
-            String[] columns = line.split("\\|");
-            if (columns.length >= 2 && columns[0].strip().equals(sdkPackage)) {
+            String[] columns = line.contains("|") ? line.split("\\|") : line.strip().split("\\s{2,}");
+            if (columns.length >= 2 && (columns[0].strip().equals(sdkPackage) || columns[0].strip().equals(slashed))) {
                 Matcher number = Pattern.compile("\\d+").matcher(columns[1]);
                 if (number.find()) return OptionalInt.of(Integer.parseInt(number.group()));
             }
@@ -386,36 +417,44 @@ public final class ReferenceBuild {
                     : "The emulator stopped while booting");
         }
 
-        progress.accept(BuildStep.APPLY_SETTINGS);
-        for (DeviceSetting setting : recipe.settings()) {
-            String own = OWN_COMMAND.get(setting.key());
-            String command = own != null ? own : "settings put " + setting.key().namespace().id() + " "
-                    + setting.key().name() + " " + setting.value();
-            Spawn.Completed done = host.run(SHORT, shell(tools, command));
-            if (done == null || !done.ok()) return new Failed("Setting " + setting.key() + " failed: " + said(done));
-        }
-        Result stillPlay = playStoreStaysStill(tools, host);
-        if (stillPlay != null) return stillPlay;
+        Fingerprint fingerprint = null;
+        for (int round = 1; fingerprint == null; round++) {
+            if (round > 1) host.pause(SETTLE);
+            progress.accept(BuildStep.APPLY_SETTINGS);
+            for (DeviceSetting setting : recipe.settings()) {
+                String own = OWN_COMMAND.get(setting.key());
+                String command = own != null ? own : "settings put " + setting.key().namespace().id() + " "
+                        + setting.key().name() + " " + setting.value();
+                Spawn.Completed done = host.run(SHORT, shell(tools, command));
+                if (done == null || !done.ok()) return new Failed("Setting " + setting.key() + " failed: " + said(done));
+            }
+            if (round == 1) {
+                Result stillPlay = playStoreStaysStill(tools, host);
+                if (stillPlay != null) return stillPlay;
+            }
 
-        progress.accept(BuildStep.FIRST_RUN);
-        // No first-run prompt has been seen on this image yet; a prompt met later joins here, found by its words.
-        for (String command : List.of("input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard",
-                "input keyevent KEYCODE_HOME")) {
-            host.run(SHORT, shell(tools, command));
-        }
+            progress.accept(BuildStep.FIRST_RUN);
+            // No first-run prompt has been seen on this image yet; a prompt met later joins here, found by its words.
+            for (String command : List.of("input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard",
+                    "input keyevent KEYCODE_HOME")) {
+                host.run(SHORT, shell(tools, command));
+            }
 
-        progress.accept(BuildStep.READ_BACK);
-        Spawn.Completed read = host.run(Duration.ofMinutes(1), shell(tools, Fingerprint.readScript(recipe)));
-        if (read == null || !read.ok()) return new Failed("The device's values were not read: " + said(read));
-        Fingerprint fingerprint;
-        try {
-            fingerprint = Fingerprint.parse(recipe, read.output());
-        } catch (IllegalArgumentException unread) {
-            return new Failed(unread.getMessage());
-        }
-        List<String> mismatches = fingerprint.mismatches(recipe);
-        if (!mismatches.isEmpty()) {
-            return new Failed("The device is not the reference: " + String.join("; ", mismatches));
+            progress.accept(BuildStep.READ_BACK);
+            Spawn.Completed read = host.run(Duration.ofMinutes(1), shell(tools, Fingerprint.readScript(recipe)));
+            if (read == null || !read.ok()) return new Failed("The device's values were not read: " + said(read));
+            Fingerprint found;
+            try {
+                found = Fingerprint.parse(recipe, read.output());
+            } catch (IllegalArgumentException unread) {
+                return new Failed(unread.getMessage());
+            }
+            List<String> mismatches = found.mismatches(recipe);
+            if (mismatches.isEmpty()) {
+                fingerprint = found;
+            } else if (round == APPLY_ROUNDS) {
+                return new Failed("The device is not the reference: " + String.join("; ", mismatches));
+            }
         }
 
         progress.accept(BuildStep.SAVE_SNAPSHOT);

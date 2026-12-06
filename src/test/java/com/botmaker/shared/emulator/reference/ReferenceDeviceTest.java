@@ -31,7 +31,7 @@ class ReferenceDeviceTest {
         assertTrue(ini.contains("hw.lcd.height=1920"));
         assertTrue(ini.contains("hw.lcd.density=420"));
         assertTrue(ini.contains("hw.keyboard=yes"));
-        assertTrue(ini.contains("hw.gpu.mode=swiftshader_indirect"));
+        assertTrue(ini.contains("hw.gpu.mode=swangle_indirect"));
         assertTrue(ini.contains("image.sysdir.1=system-images/android-34/google_apis_playstore/x86_64/"));
         assertTrue(ini.contains("AvdId=BotMaker_android-34_v1"));
     }

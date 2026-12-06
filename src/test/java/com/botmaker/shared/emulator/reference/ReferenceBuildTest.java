@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,6 +33,16 @@ class ReferenceBuildTest {
     Path home;
 
     @Test
+    void readsTheRevisionFromEitherSdkmanagersTable() {
+        assertEquals(OptionalInt.of(14), ReferenceBuild.revisionIn(
+                "  Path | Version | Description\n  " + PACKAGE + " | 14 | Google Play\n", PACKAGE));
+        assertEquals(OptionalInt.of(14), ReferenceBuild.revisionIn("Installed packages:\n"
+                + "  system-images/android-33/google_apis_playstore/x86_64                 9.0.0      Google Play\n"
+                + "  system-images/android-34/google_apis_playstore/x86_64                 14.0.0     Google Play Intel "
+                + "x86_64 Atom System Image\n", PACKAGE));
+    }
+
+    @Test
     void buildsInOrderAndSavesTheSnapshot() {
         FakeHost host = new FakeHost(true, 14, readBack(false));
         List<BuildStep> steps = new ArrayList<>();
@@ -44,10 +55,16 @@ class ReferenceBuildTest {
                 BuildStep.COLD_BOOT, BuildStep.APPLY_SETTINGS, BuildStep.FIRST_RUN, BuildStep.READ_BACK,
                 BuildStep.SAVE_SNAPSHOT, BuildStep.WRITE_FINGERPRINT), steps);
         assertTrue(host.ran("avdmanager create avd -n BotMaker_android-34_v1 -k " + PACKAGE));
-        assertTrue(host.ran("emulator -avd BotMaker_android-34_v1 -port 5560 -grpc 8560 -gpu swiftshader_indirect"
+        assertEquals(List.of("no\n"), host.inputs.entrySet().stream()
+                .filter(e -> e.getKey().contains("avdmanager create avd")).map(Map.Entry::getValue).toList(),
+                "avdmanager's custom hardware profile question is answered no");
+        assertTrue(host.ran("emulator -avd BotMaker_android-34_v1 -port 5560 -grpc 8560 -gpu swangle_indirect"
                 + " -no-snapshot-load"));
         assertTrue(host.ran("shell settings put global window_animation_scale 0"));
-        assertTrue(host.ran("shell cmd uimode night no"));
+        assertTrue(host.ran("shell cmd uimode night yes && cmd uimode night no"));
+        assertTrue(host.ran("shell cmd notification set_dnd none"));
+        assertFalse(host.ran("settings put global zen_mode"), "Do Not Disturb is set by its command, never written");
+        assertEquals(1, host.reads, "a device that reads as the recipe is read once");
         assertTrue(host.ran("enable-exclusive --category com.android.internal.systemui.navbar.threebutton"));
         assertFalse(host.ran("settings put secure ui_night_mode"), "the theme is set by uimode, never written");
         assertTrue(host.ran("restrict-background-blacklist 10123"));
@@ -101,6 +118,23 @@ class ReferenceBuildTest {
         assertFalse(host.ran("save reference"));
         assertTrue(host.written.keySet().stream().noneMatch(p -> p.endsWith(ReferenceBuild.FINGERPRINT_FILE)));
         assertTrue(host.ran("emu kill"), "the emulator is stopped however the build ends");
+        assertEquals(3, host.reads, "written and read three times before it gives up");
+    }
+
+    @Test
+    void aValueResetAfterItWasWrittenIsWrittenAgain() {
+        // The build's first boot puts accelerometer_rotation back after the build wrote it (android-34, 2026-12-06).
+        FakeHost host = new FakeHost(true, 14, readBack(true), readBack(false));
+        List<BuildStep> steps = new ArrayList<>();
+
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), steps::add,
+                tools(), host);
+
+        assertInstanceOf(ReferenceBuild.Built.class, result);
+        assertEquals(2, host.reads);
+        assertEquals(2, steps.stream().filter(BuildStep.APPLY_SETTINGS::equals).count());
+        assertEquals(1, host.commands.stream().filter(c -> c.contains("pm list packages -U")).count(),
+                "Play is cut once");
     }
 
     @Test
@@ -182,15 +216,17 @@ class ReferenceBuildTest {
         final Map<Path, String> written = new LinkedHashMap<>();
         boolean installed;
         final int revision;
-        final String readBack;
+        /** What each read-back prints, in turn; the last answers every later one. */
+        final List<String> readBacks;
+        int reads;
         String installOutput = "done";
         boolean emulatorRuns = true;
         boolean stopped;
 
-        FakeHost(boolean installed, int revision, String readBack) {
+        FakeHost(boolean installed, int revision, String... readBacks) {
             this.installed = installed;
             this.revision = revision;
-            this.readBack = readBack;
+            this.readBacks = List.of(readBacks);
         }
 
         @Override
@@ -206,8 +242,17 @@ class ReferenceBuildTest {
             } else if (line.contains("getprop sys.boot_completed")) out = "1";
             else if (line.contains("pm list packages -U")) out = "package:com.android.vending uid:10123";
             else if (line.contains("netpolicy list")) out = "Restrict background denylisted UIDs: 10123";
-            else if (line.contains("@@size")) out = readBack;
+            else if (line.contains("@@size")) out = readBacks.get(Math.min(reads++, readBacks.size() - 1));
             return new Spawn.Completed(0, out);
+        }
+
+        /** What each command that was given input got, by its line. */
+        final Map<String, String> inputs = new LinkedHashMap<>();
+
+        @Override
+        public Spawn.Completed run(Duration timeout, List<String> command, String input) {
+            inputs.put(String.join(" ", command), input);
+            return run(timeout, command);
         }
 
         @Override

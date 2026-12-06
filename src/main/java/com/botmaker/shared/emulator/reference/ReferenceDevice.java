@@ -28,7 +28,7 @@ import java.util.Optional;
  * @param screen      the display's size and density
  * @param ramMb       the memory, in megabytes
  * @param cores       the processor cores
- * @param gpu         how the emulator draws: {@link Gpu#SWIFTSHADER} in every recipe, {@link #drawnBy} for the other
+ * @param gpu         how the emulator draws: {@link Gpu#SOFTWARE} in every recipe, {@link #drawnBy} for the other
  * @param locale      the system language, a BCP 47 tag
  * @param timezone    the time zone, an IANA id
  * @param settings    the Android settings it holds, each read back before the snapshot is saved
@@ -116,8 +116,12 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
 
     /** How the emulator draws, as {@code -gpu} and {@code hw.gpu.mode} name it. */
     public enum Gpu {
-        /** In software: the same pixels on every PC, slower. */
-        SWIFTSHADER("swiftshader_indirect", "Software (same on every PC)", ""),
+        /**
+         * In software: the same pixels on every PC, slower. ANGLE over SwiftShader's Vulkan, not SwiftShader's own GLES:
+         * that one segfaults on emulator 37.2.13 and 37.3.10 under kernel 7.3 with Mesa 26, every AVD, headless or
+         * windowed, in a worker thread of {@code gles_swiftshader/libGLESv2.so} (2026-12-06).
+         */
+        SOFTWARE("swangle_indirect", "Software (same on every PC)", ""),
         /** On the PC's graphics card: faster, its antialiasing and colours vary by card. */
         HOST("host", "Graphics card (faster)", "_fast"),
         UNKNOWN("unknown", "Unknown", "_unknown");

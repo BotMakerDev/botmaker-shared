@@ -261,7 +261,7 @@ class ReferenceBootTest {
                 PcSettings.defaults());
 
         assertEquals(List.of(EMULATOR.toString(), "-avd", "BotMaker_android-34_v1", "-port", "5556", "-grpc", "8556",
-                "-gpu", "swiftshader_indirect", "-snapshot", "reference", "-read-only", "-no-snapshot-save",
+                "-gpu", "swangle_indirect", "-snapshot", "reference", "-read-only", "-no-snapshot-save",
                 "-no-boot-anim", "-no-audio"), command);
         assertFalse(command.contains("-no-snapshot-load") || command.contains("-wipe-data"));
     }
