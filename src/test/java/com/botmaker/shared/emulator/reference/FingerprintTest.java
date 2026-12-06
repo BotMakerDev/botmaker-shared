@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FingerprintTest {
 
-    private static final ReferenceDevice V1 = ReferenceDevices.ANDROID_34_V1.recipe();
+    private static final ReferenceDevice V1 = ReferenceBuildTest.laterPlay(ReferenceDevices.ANDROID_34_V1.recipe());
     private static final DeviceSetting.Key NIGHT = new DeviceSetting.Key(DeviceSetting.Namespace.SECURE, "ui_night_mode");
     private static final String SERVICES = "26.46.33 (190800-1025939565)";
     private static final String STORE = "54.7.11-34 [0] [PR] 1032188197";

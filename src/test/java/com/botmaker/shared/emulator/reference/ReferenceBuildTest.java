@@ -26,7 +26,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReferenceBuildTest {
 
-    private static final ReferenceDevice RECIPE = ReferenceDevices.ANDROID_34_V1.recipe();
+    private static final ReferenceDevice RECIPE = laterPlay(ReferenceDevices.ANDROID_34_V1.recipe());
+
+    /** v1 with a Play newer than its image's, so the build has an update to wait for. */
+    static ReferenceDevice laterPlay(ReferenceDevice r) {
+        return new ReferenceDevice(r.id(), r.version(), r.images(), r.emulator(), r.screen(), r.ramMb(), r.cores(),
+                r.gpu(), r.locale(), r.timezone(), r.settings(), new ReferenceDevice.GooglePlay("26.46.33", "54.7.11-34"));
+    }
     private static final String PACKAGE = "system-images;android-34;google_apis_playstore;x86_64";
 
     @TempDir
@@ -156,6 +162,20 @@ class ReferenceBuildTest {
     }
 
     @Test
+    void aPlayAlreadyTheRecipesIsDisabledWithoutBeingOpened() {
+        FakeHost host = new FakeHost(true, 14, readBack(false));
+        host.services = List.of("26.46.33 (190800-1)");
+        host.store = List.of("54.7.11-34 [0] [PR] 1032188197");
+
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), s -> { },
+                tools(), host);
+
+        assertInstanceOf(ReferenceBuild.Built.class, result);
+        assertFalse(host.ran("monkey -p com.android.vending"), "nothing starts an update before Play is disabled");
+        assertTrue(host.ran("pm disable-user --user 0 com.android.vending"));
+    }
+
+    @Test
     void aNewerPlayThanTheRecipesRefusesTheBuild() {
         FakeHost host = new FakeHost(true, 14, readBack(false));
         host.services = List.of("26.47.10 (190800-2)");
@@ -171,7 +191,7 @@ class ReferenceBuildTest {
     }
 
     @Test
-    void playThatUpdatesNothingForTenMinutesFailsTheBuild() {
+    void playThatUpdatesNothingForTheStillWhileFailsTheBuild() {
         FakeHost host = new FakeHost(true, 14, readBack(false));
         host.services = List.of("23.18.18 (190800-535401451)");
         host.store = List.of("35.6.11-21 [0] [PR] 528895992");
@@ -180,7 +200,7 @@ class ReferenceBuildTest {
                 tools(), host);
 
         String reason = assertInstanceOf(ReferenceBuild.Failed.class, result).reason();
-        assertTrue(reason.startsWith("Google Play updated nothing for 10 minutes"), reason);
+        assertTrue(reason.startsWith("Google Play updated nothing for 25 minutes"), reason);
         assertTrue(host.clock >= ReferenceBuild.PLAY_STILL.toNanos(), "it waited the whole while, on the fake clock");
         assertFalse(host.ran("save reference"));
     }
@@ -197,7 +217,7 @@ class ReferenceBuildTest {
                 tools(), host);
 
         String reason = assertInstanceOf(ReferenceBuild.Failed.class, result).reason();
-        assertTrue(reason.startsWith("Google Play updated nothing for 10 minutes"), reason);
+        assertTrue(reason.startsWith("Google Play updated nothing for 25 minutes"), reason);
     }
 
     @Test
@@ -211,7 +231,7 @@ class ReferenceBuildTest {
                 tools(), host);
 
         String reason = assertInstanceOf(ReferenceBuild.Failed.class, result).reason();
-        assertTrue(reason.startsWith("Google Play took over 45 minutes"), reason);
+        assertTrue(reason.startsWith("Google Play took over 60 minutes"), reason);
         assertTrue(host.commands.stream().filter(c -> c.contains("monkey -p com.android.vending")).count() > 1,
                 "Play is opened again while it waits");
     }

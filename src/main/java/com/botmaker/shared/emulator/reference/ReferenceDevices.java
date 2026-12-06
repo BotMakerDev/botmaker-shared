@@ -80,8 +80,9 @@ public enum ReferenceDevices {
                     DeviceSetting.of(GLOBAL, "verifier_verify_adb_installs", "0"),
                     DeviceSetting.of(GLOBAL, "package_verifier_user_consent", "-1"),
                     DeviceSetting.of(GLOBAL, "upload_apk_enable", "0")),
-            // What Play updated itself to with no account on 2026-12-06; Play disabled after (the user's call).
-            new GooglePlay("26.46.33", "54.7.11-34"))),
+            // The image's own Play, disabled at the build (the user's call, 2026-12-06): a brand-new device had not
+            // started Play's self-update after 25 minutes, so v1 waits for none.
+            new GooglePlay("23.18.18", "35.6.11-21"))),
     UNKNOWN("unknown", "Unknown reference", null);
 
     private final String id;

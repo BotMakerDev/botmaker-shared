@@ -17,10 +17,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 - **A reference holds the Google Play its recipe names, then Play is disabled** (2026-12-06, plan
   `2026-12-06-reference-play-frozen.md`): a copy that ran a few minutes let Play update Play services in memory
   (23.18.18 to 26.46.33), so two copies of one reference drew Google's sign-in differently. The recipe gains
-  `GooglePlay` (v1: Play services `26.46.33`, Play Store `54.7.11-34`); the build's new step *Updating Google Play*
-  waits, with no account, until Play has updated both to them, then runs `pm disable-user com.android.vending` before
-  the snapshot is saved. A newer version refuses the build (a new reference version is needed), ten minutes of nothing
-  fails it. The fingerprint reads the Play Store's version and whether Play is disabled, each a mismatch off the
+  `GooglePlay` (v1: the image's own Play services `23.18.18` and Play Store `35.6.11-21`, since a brand-new device
+  had not started Play's self-update after 25 minutes); the build's new step *Updating Google Play* waits, with no
+  account, until Play has updated both to them (opening Play only when short of them), then runs `pm disable-user com.android.vending` before
+  the snapshot is saved. A newer version refuses the build (a new reference version is needed), 25 minutes of nothing
+  (a brand-new device checks in with Google first) or an hour in all fails it. The fingerprint reads the Play Store's version and whether Play is disabled, each a mismatch off the
   recipe. The restrict-background cut is removed: it applies only under Data Saver, so it never held.
   `EmulatorInstall.fromStore` turns a disabled Play on for its install and off again after.
 

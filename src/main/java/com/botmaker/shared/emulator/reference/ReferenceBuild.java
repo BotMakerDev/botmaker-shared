@@ -56,10 +56,13 @@ public final class ReferenceBuild {
     private static final Duration STOP = Duration.ofSeconds(30);
     /** How often the build reads Play's versions while it updates. */
     private static final Duration PLAY_POLL = Duration.ofSeconds(10);
-    /** How long Play may update nothing before the build gives up: with no account it moves within minutes. */
-    static final Duration PLAY_STILL = Duration.ofMinutes(10);
+    /**
+     * How long Play may update nothing before the build gives up. A brand-new device checks in with Google first:
+     * on 2026-12-06 Play had not started its self-update after 10 minutes.
+     */
+    static final Duration PLAY_STILL = Duration.ofMinutes(25);
     /** How long the update may take in all, however much it moves. */
-    static final Duration PLAY_LONGEST = Duration.ofMinutes(45);
+    static final Duration PLAY_LONGEST = Duration.ofMinutes(60);
     /** Every how many polls Play is opened again, in case it closed. */
     private static final int PLAY_REOPEN = 6;
 
@@ -480,12 +483,11 @@ public final class ReferenceBuild {
      * Play opened and left to update itself and Play services, with no account signed in, until both are the
      * recipe's, then disabled, so no copy of the snapshot updates anything however long it runs (2026-12-06: v1's
      * restrict-background cut never held, since that list applies only under Data Saver). A newer version than the
-     * recipe's refuses the build, and so does ten minutes of Play updating nothing.
+     * recipe's refuses the build, and so does {@link #PLAY_STILL} of Play updating nothing.
      */
     private static Result playUpdatedThenFrozen(GooglePlay wanted, Tools tools, Host host)
             throws IOException, InterruptedException {
         String open = "monkey -p " + Fingerprint.VENDING + " -c android.intent.category.LAUNCHER 1";
-        host.run(SHORT, shell(tools, open));
         String services = "";
         String store = "";
         String downloads = "";
@@ -523,8 +525,9 @@ public final class ReferenceBuild {
                         + " services is " + nowServices + ", the Play Store " + nowStore + ", the reference wants "
                         + wanted.playServices() + " and " + wanted.playStore() + ". Is this PC online?");
             }
-            // Play closed (a crash, an update of itself) is opened again now and then; it updates from the front.
-            if (poll % PLAY_REOPEN == 0) host.run(SHORT, shell(tools, open));
+            // Play updates from the front: opened once the versions are short of the recipe's (never when they already
+            // are, so nothing starts before it is disabled), and again now and then in case it closed.
+            if (poll % PLAY_REOPEN == 1) host.run(SHORT, shell(tools, open));
             host.pause(PLAY_POLL);
         }
         host.run(SHORT, shell(tools, "pm disable-user --user 0 " + Fingerprint.VENDING));

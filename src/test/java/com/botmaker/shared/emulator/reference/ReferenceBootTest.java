@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReferenceBootTest {
 
-    private static final ReferenceDevice RECIPE = ReferenceDevices.ANDROID_34_V1.recipe();
+    private static final ReferenceDevice RECIPE = ReferenceBuildTest.laterPlay(ReferenceDevices.ANDROID_34_V1.recipe());
     private static final Path SDK = Path.of("/sdk");
     /** The pinned build in BotMaker's cache, never the SDK's {@code emulator/emulator}. */
     private static final Path EMULATOR = Path.of("/cache/emulator/16740729/emulator/emulator");
