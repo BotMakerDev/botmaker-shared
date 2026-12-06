@@ -14,6 +14,7 @@ import com.botmaker.shared.emulator.EmulatorInstall;
 import com.botmaker.shared.emulator.EmulatorInstance;
 import com.botmaker.shared.emulator.EmulatorLiveness;
 import com.botmaker.shared.emulator.EmulatorState;
+import com.botmaker.shared.emulator.PlayStoreSearch;
 import com.botmaker.shared.emulator.reference.ReferenceBoot.Fleet;
 import com.botmaker.shared.emulator.reference.ReferenceBuild.Host;
 import com.botmaker.shared.emulator.reference.ReferenceBuild.Started;
@@ -190,6 +191,10 @@ public final class Layers {
     static Outcome game(ReferenceDevice recipe, String packageName, Install install, Consumer<String> progress,
                         Path emulator, Path adb, Path avdHome, Host host, Fleet fleet) {
         Objects.requireNonNull(progress, "progress");
+        // The name reaches a device shell (dumpsys) and a snapshot's folder: only a real package name passes.
+        if (packageName == null || !PlayStoreSearch.PACKAGE.matcher(packageName).matches()) {
+            return failed("Not an Android package name: " + packageName);
+        }
         if (!ReferenceBuild.isBuilt(recipe, avdHome)) {
             return failed("The reference device " + recipe.displayName() + " is not built yet: start it once, then "
                     + "install the game");

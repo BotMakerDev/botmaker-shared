@@ -178,6 +178,19 @@ class LayersTest {
         assertTrue(host.started.isEmpty());
     }
 
+    /** A name an APK's manifest gave that is no package name never reaches the device's shell. */
+    @Test
+    void aPackageNameThatIsNoneIsRefused() {
+        FakeHost host = new FakeHost();
+
+        Layers.Outcome saved = Layers.game(RECIPE, "x; reboot", writable -> true, said::add, EMULATOR, ADB, home,
+                host, new FakeFleet(host));
+
+        Layers.Failed failed = assertInstanceOf(Layers.Failed.class, saved);
+        assertTrue(failed.why().contains("Not an Android package name"), failed.why());
+        assertTrue(host.commands.isEmpty(), host.commands.toString());
+    }
+
     private Layers.Outcome save(FakeHost host, FakeFleet fleet) {
         return Layers.game(RECIPE, GAME, writable -> {
             installedOn.add(writable);
