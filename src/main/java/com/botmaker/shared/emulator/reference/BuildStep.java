@@ -13,6 +13,7 @@ public enum BuildStep {
     COLD_BOOT("cold-boot", "Starting it for the first time"),
     APPLY_SETTINGS("apply-settings", "Setting the reference's values"),
     FIRST_RUN("first-run", "Closing first-run prompts"),
+    UPDATE_PLAY("update-play", "Updating Google Play"),
     READ_BACK("read-back", "Reading every value back"),
     SAVE_SNAPSHOT("save-snapshot", "Saving the reference snapshot"),
     WRITE_FINGERPRINT("write-fingerprint", "Keeping what the snapshot holds"),

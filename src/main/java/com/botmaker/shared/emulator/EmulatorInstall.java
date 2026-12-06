@@ -73,38 +73,62 @@ public final class EmulatorInstall {
                 return Result.failed(live.name() + " has no Google Play. Install " + shown + " from an APK file "
                         + "instead, or on an instance that has Google Play.");
             }
-            Diag.log("[Emulator] opening Google Play for " + packageName + " on " + live.name());
-            String opened = device.shell(storeIntent(packageName));
-            if (opened != null && opened.contains("Error")) {
-                return Result.failed("Google Play on " + live.name() + " wouldn't open " + shown + ": "
-                        + opened.strip());
+            // A reference device keeps Play disabled so nothing updates behind its map: on only for this install.
+            boolean frozen = AdbDevice.parsePackageList(device.shell("pm list packages -d " + PLAY_STORE))
+                    .contains(PLAY_STORE);
+            if (frozen) device.shell("pm enable " + PLAY_STORE);
+            try {
+                return throughPlay(device, live, packageName, shown, progress);
+            } finally {
+                if (frozen) refreeze(device, live);
             }
-            report(progress, "Google Play is open on " + live.name() + " at " + shown + ": press Install there (sign "
-                    + "in with a Google account first if it asks). Waiting for it to finish…");
-            // Fifteen minutes with nothing moving, not in all: a game of several gigabytes takes longer to download,
-            // and its install session's progress says Play is still at it (Sword x Staff, 3 GB, 2026-11-01).
-            long deadline = System.currentTimeMillis() + STORE_TIMEOUT.toMillis();
-            Optional<String> moved = Optional.empty();
-            while (System.currentTimeMillis() < deadline) {
-                Thread.sleep(STORE_POLL_MS);
-                if (listed(device, packageName)) {
-                    return done(live, packageName, shown, shown + " is installed on " + live.name() + ".");
-                }
-                Optional<String> now = sessionProgress(device.shell(ACTIVE_SESSIONS), packageName);
-                if (now.isPresent() && !now.equals(moved)) {
-                    deadline = System.currentTimeMillis() + STORE_TIMEOUT.toMillis();
-                    moved = now;
-                }
-            }
-            return Result.failed(shown + " wasn't installed on " + live.name() + ": Google Play did nothing for "
-                    + STORE_TIMEOUT.toMinutes() + " minutes. Install it in Google Play, then pick it in the game "
-                    + "dialog.");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return Result.failed("Stopped waiting for " + shown + ".");
         } catch (RuntimeException e) {
             return Result.failed("Couldn't talk to " + live.name() + " over ADB: " + e.getMessage());
         }
+    }
+
+    /**
+     * Play disabled again after an install turned it on. A failure is logged, never thrown: the install's own answer
+     * stands, and the device's fingerprint names Play left on at its next check.
+     */
+    private static void refreeze(AdbDevice device, EmulatorInstance live) {
+        try {
+            device.shell("pm disable-user --user 0 " + PLAY_STORE);
+        } catch (RuntimeException e) {
+            Diag.log("[Emulator] Google Play could not be disabled again on " + live.name() + ": " + e.getMessage());
+        }
+    }
+
+    /** Play opened at {@code packageName}'s page, then waited on until the app is installed or Play stops moving. */
+    private static Result throughPlay(AdbDevice device, EmulatorInstance live, String packageName, String shown,
+                                      Consumer<String> progress) throws InterruptedException {
+        Diag.log("[Emulator] opening Google Play for " + packageName + " on " + live.name());
+        String opened = device.shell(storeIntent(packageName));
+        if (opened != null && opened.contains("Error")) {
+            return Result.failed("Google Play on " + live.name() + " wouldn't open " + shown + ": " + opened.strip());
+        }
+        report(progress, "Google Play is open on " + live.name() + " at " + shown + ": press Install there (sign "
+                + "in with a Google account first if it asks). Waiting for it to finish…");
+        // Fifteen minutes with nothing moving, not in all: a game of several gigabytes takes longer to download,
+        // and its install session's progress says Play is still at it (Sword x Staff, 3 GB, 2026-11-01).
+        long deadline = System.currentTimeMillis() + STORE_TIMEOUT.toMillis();
+        Optional<String> moved = Optional.empty();
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(STORE_POLL_MS);
+            if (listed(device, packageName)) {
+                return done(live, packageName, shown, shown + " is installed on " + live.name() + ".");
+            }
+            Optional<String> now = sessionProgress(device.shell(ACTIVE_SESSIONS), packageName);
+            if (now.isPresent() && !now.equals(moved)) {
+                deadline = System.currentTimeMillis() + STORE_TIMEOUT.toMillis();
+                moved = now;
+            }
+        }
+        return Result.failed(shown + " wasn't installed on " + live.name() + ": Google Play did nothing for "
+                + STORE_TIMEOUT.toMinutes() + " minutes. Install it in Google Play, then pick it in the game dialog.");
     }
 
     /**

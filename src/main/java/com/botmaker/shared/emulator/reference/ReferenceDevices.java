@@ -6,6 +6,7 @@ package com.botmaker.shared.emulator.reference;
 import com.botmaker.shared.emulator.CpuAbi;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.EmulatorBuild;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.EmulatorVersion;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.GooglePlay;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.Gpu;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.HostPlatform;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.Screen;
@@ -78,7 +79,9 @@ public enum ReferenceDevices {
                     DeviceSetting.of(GLOBAL, "package_verifier_enable", "0"),
                     DeviceSetting.of(GLOBAL, "verifier_verify_adb_installs", "0"),
                     DeviceSetting.of(GLOBAL, "package_verifier_user_consent", "-1"),
-                    DeviceSetting.of(GLOBAL, "upload_apk_enable", "0")))),
+                    DeviceSetting.of(GLOBAL, "upload_apk_enable", "0")),
+            // What Play updated itself to with no account on 2026-12-06; Play disabled after (the user's call).
+            new GooglePlay("26.46.33", "54.7.11-34"))),
     UNKNOWN("unknown", "Unknown reference", null);
 
     private final String id;

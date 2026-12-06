@@ -8,8 +8,10 @@ import com.botmaker.shared.emulator.AndroidSdk;
 import com.botmaker.shared.emulator.CpuAbi;
 import com.botmaker.shared.emulator.EmulatorGrpc;
 import com.botmaker.shared.emulator.EmulatorGrpc.SnapshotState;
+import com.botmaker.shared.emulator.EmulatorInstall;
 import com.botmaker.shared.emulator.reference.DeviceSetting.Key;
 import com.botmaker.shared.emulator.reference.DeviceSetting.Namespace;
+import com.botmaker.shared.emulator.reference.ReferenceDevice.GooglePlay;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.SystemImage;
 
 import java.io.IOException;
@@ -35,8 +37,10 @@ import java.util.regex.Pattern;
  * Nothing here is ever published: each PC builds its own (the image's licence, and a snapshot is tied to its emulator
  * and host).
  *
- * <p>It never updates a package (no {@code --update}, no {@code pm install}), never accepts a licence for the user,
- * and refuses an image whose revision is not the recipe's, since {@code sdkmanager} installs only the newest one.
+ * <p>It never installs a package itself (no {@code --update}, no {@code pm install}): only Play updates itself and Play
+ * services, to the versions the recipe names ({@link ReferenceDevice.GooglePlay}), and is then disabled. It never
+ * accepts a licence for the user, and refuses an image whose revision is not the recipe's, since {@code sdkmanager}
+ * installs only the newest one.
  */
 public final class ReferenceBuild {
 
@@ -50,8 +54,14 @@ public final class ReferenceBuild {
     private static final Duration BOOT = Duration.ofMinutes(10);
     private static final Duration POLL = Duration.ofSeconds(2);
     private static final Duration STOP = Duration.ofSeconds(30);
-    private static final String PLAY_STORE = "com.android.vending";
-    private static final Pattern UID = Pattern.compile("package:" + Pattern.quote(PLAY_STORE) + " uid:(\\d+)");
+    /** How often the build reads Play's versions while it updates. */
+    private static final Duration PLAY_POLL = Duration.ofSeconds(10);
+    /** How long Play may update nothing before the build gives up: with no account it moves within minutes. */
+    static final Duration PLAY_STILL = Duration.ofMinutes(10);
+    /** How long the update may take in all, however much it moves. */
+    static final Duration PLAY_LONGEST = Duration.ofMinutes(45);
+    /** Every how many polls Play is opened again, in case it closed. */
+    private static final int PLAY_REOPEN = 6;
 
     /** How many times the settings are written and read back before the build gives up. */
     private static final int APPLY_ROUNDS = 3;
@@ -428,16 +438,17 @@ public final class ReferenceBuild {
                 Spawn.Completed done = host.run(SHORT, shell(tools, command));
                 if (done == null || !done.ok()) return new Failed("Setting " + setting.key() + " failed: " + said(done));
             }
-            if (round == 1) {
-                Result stillPlay = playStoreStaysStill(tools, host);
-                if (stillPlay != null) return stillPlay;
-            }
-
             progress.accept(BuildStep.FIRST_RUN);
             // No first-run prompt has been seen on this image yet; a prompt met later joins here, found by its words.
             for (String command : List.of("input keyevent KEYCODE_WAKEUP", "wm dismiss-keyguard",
                     "input keyevent KEYCODE_HOME")) {
                 host.run(SHORT, shell(tools, command));
+            }
+
+            if (round == 1) {
+                progress.accept(BuildStep.UPDATE_PLAY);
+                Result frozen = playUpdatedThenFrozen(recipe.play(), tools, host);
+                if (frozen != null) return frozen;
             }
 
             progress.accept(BuildStep.READ_BACK);
@@ -466,19 +477,80 @@ public final class ReferenceBuild {
     }
 
     /**
-     * Play's background data cut, so it updates nothing (WebView, Play services) behind the reference's back; Play
-     * itself still opens and installs what a person asks for.
+     * Play opened and left to update itself and Play services, with no account signed in, until both are the
+     * recipe's, then disabled, so no copy of the snapshot updates anything however long it runs (2026-12-06: v1's
+     * restrict-background cut never held, since that list applies only under Data Saver). A newer version than the
+     * recipe's refuses the build, and so does ten minutes of Play updating nothing.
      */
-    private static Result playStoreStaysStill(Tools tools, Host host) throws IOException, InterruptedException {
-        Spawn.Completed listed = host.run(SHORT, shell(tools, "pm list packages -U " + PLAY_STORE));
-        Matcher uid = UID.matcher(listed == null ? "" : listed.output());
-        if (!uid.find()) return new Failed("Google Play's user id was not read: " + said(listed));
-        host.run(SHORT, shell(tools, "cmd netpolicy add restrict-background-blacklist " + uid.group(1)));
-        Spawn.Completed check = host.run(SHORT, shell(tools, "cmd netpolicy list restrict-background-blacklist"));
-        if (check == null || !Pattern.compile("\\b" + uid.group(1) + "\\b").matcher(check.output()).find()) {
-            return new Failed("Google Play's background data could not be cut: " + said(check));
+    private static Result playUpdatedThenFrozen(GooglePlay wanted, Tools tools, Host host)
+            throws IOException, InterruptedException {
+        String open = "monkey -p " + Fingerprint.VENDING + " -c android.intent.category.LAUNCHER 1";
+        host.run(SHORT, shell(tools, open));
+        String services = "";
+        String store = "";
+        String downloads = "";
+        long started = host.nanoTime();
+        long still = started + PLAY_STILL.toNanos();
+        for (int poll = 1; ; poll++) {
+            String nowServices = version(tools, host, Fingerprint.GMS);
+            String nowStore = version(tools, host, Fingerprint.VENDING);
+            // A download moves no version until it is installed: its install session's progress is Play at work too.
+            String nowDownloads = sessions(tools, host);
+            if (host.nanoTime() - started > PLAY_LONGEST.toNanos()) {
+                return new Failed("Google Play took over " + PLAY_LONGEST.toMinutes() + " minutes to update: Play"
+                        + " services is " + nowServices + ", the Play Store " + nowStore + ", the reference wants "
+                        + wanted.playServices() + " and " + wanted.playStore());
+            }
+            if (nowServices.isEmpty() || nowStore.isEmpty()) {
+                // An unread version (adb busy, Play restarting) says nothing moved or stood still.
+                host.pause(PLAY_POLL);
+                continue;
+            }
+            if (GooglePlay.newer(nowServices, wanted.playServices()) || GooglePlay.newer(nowStore, wanted.playStore())) {
+                return new Failed("Google Play served Play services " + nowServices + " and Play Store " + nowStore
+                        + ", newer than this reference's " + wanted.playServices() + " and " + wanted.playStore()
+                        + ": Play serves only its newest versions, so this reference can no longer be built on a new"
+                        + " PC, and a new version of it is needed");
+            }
+            if (nowServices.equals(wanted.playServices()) && nowStore.equals(wanted.playStore())) break;
+            if (!nowServices.equals(services) || !nowStore.equals(store) || !nowDownloads.equals(downloads)) {
+                services = nowServices;
+                store = nowStore;
+                downloads = nowDownloads;
+                still = host.nanoTime() + PLAY_STILL.toNanos();
+            } else if (host.nanoTime() > still) {
+                return new Failed("Google Play updated nothing for " + PLAY_STILL.toMinutes() + " minutes: Play"
+                        + " services is " + nowServices + ", the Play Store " + nowStore + ", the reference wants "
+                        + wanted.playServices() + " and " + wanted.playStore() + ". Is this PC online?");
+            }
+            // Play closed (a crash, an update of itself) is opened again now and then; it updates from the front.
+            if (poll % PLAY_REOPEN == 0) host.run(SHORT, shell(tools, open));
+            host.pause(PLAY_POLL);
         }
+        host.run(SHORT, shell(tools, "pm disable-user --user 0 " + Fingerprint.VENDING));
+        Spawn.Completed off = host.run(SHORT, shell(tools, "pm list packages -d " + Fingerprint.VENDING));
+        if (off == null || !off.output().contains("package:" + Fingerprint.VENDING)) {
+            return new Failed("Google Play could not be disabled: " + said(off));
+        }
+        host.run(SHORT, shell(tools, "input keyevent KEYCODE_HOME"));
         return null;
+    }
+
+    /** The progress of every open install session of Play services or the Play Store, as one comparable text. */
+    private static String sessions(Tools tools, Host host) throws IOException, InterruptedException {
+        Spawn.Completed read = host.run(SHORT, shell(tools, EmulatorInstall.ACTIVE_SESSIONS));
+        String open = read == null ? "" : read.output();
+        return EmulatorInstall.sessionProgress(open, Fingerprint.GMS).orElse("") + "|"
+                + EmulatorInstall.sessionProgress(open, Fingerprint.VENDING).orElse("");
+    }
+
+    /** The version {@code packageName} is at, its first {@code versionName} (an update's, over the image's). */
+    private static String version(Tools tools, Host host, String packageName) throws IOException, InterruptedException {
+        Spawn.Completed read = host.run(SHORT, shell(tools, "dumpsys package " + packageName + " | grep versionName"));
+        if (read == null) return "";
+        String line = read.output().lines().map(String::strip).filter(l -> l.startsWith("versionName="))
+                .findFirst().orElse("");
+        return GooglePlay.versionOf(line.substring(line.indexOf('=') + 1));
     }
 
     /** Whether the device came up and Android finished booting within {@code within}, its process alive throughout. */

@@ -3,6 +3,7 @@
 
 package com.botmaker.shared.emulator.reference;
 
+import com.botmaker.shared.emulator.reference.ReferenceDevice.GooglePlay;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.Screen;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -30,9 +31,11 @@ import java.util.stream.Collectors;
  * @param timezone     the time zone ({@code persist.sys.timezone})
  * @param webView      the WebView version ({@code dumpsys webviewupdate})
  * @param playServices Google Play services' version name
+ * @param playStore    the Play Store's version name
+ * @param playEnabled  whether Play is enabled ({@code pm list packages -d}); a reference has it disabled
  */
 public record Fingerprint(Screen screen, Map<DeviceSetting.Key, String> settings, String locale, String timezone,
-                          String webView, String playServices) {
+                          String webView, String playServices, String playStore, boolean playEnabled) {
 
     public Fingerprint {
         Objects.requireNonNull(screen, "screen");
@@ -41,6 +44,7 @@ public record Fingerprint(Screen screen, Map<DeviceSetting.Key, String> settings
         Objects.requireNonNull(timezone, "timezone");
         Objects.requireNonNull(webView, "webView");
         Objects.requireNonNull(playServices, "playServices");
+        Objects.requireNonNull(playStore, "playStore");
     }
 
     /** Each value that is not {@code recipe}'s, said for a person; empty when the device is the recipe. */
@@ -62,20 +66,25 @@ public record Fingerprint(Screen screen, Map<DeviceSetting.Key, String> settings
         if (!timezone.equals(recipe.timezone())) {
             found.add("time zone is " + timezone + ", the reference wants " + recipe.timezone());
         }
+        GooglePlay play = recipe.play();
+        if (!GooglePlay.versionOf(playServices).equals(play.playServices())) {
+            found.add("Play services is " + playServices + ", the reference wants " + play.playServices());
+        }
+        if (!GooglePlay.versionOf(playStore).equals(play.playStore())) {
+            found.add("the Play Store is " + playStore + ", the reference wants " + play.playStore());
+        }
+        if (playEnabled) found.add("Google Play is on, the reference has it off");
         return List.copyOf(found);
     }
 
     /**
-     * Each value that moved since {@code built}, the fingerprint saved with the snapshot: the recipe's values, and
-     * the versions the image shipped, which nothing may update.
+     * Each value that moved since {@code built}, the fingerprint saved with the snapshot: the recipe's values, Play's
+     * among them, and the WebView the image shipped, which nothing may update.
      */
     public List<String> drift(ReferenceDevice recipe, Fingerprint built) {
         List<String> found = new ArrayList<>(mismatches(recipe));
         if (!webView.equals(built.webView())) {
             found.add("WebView is " + webView + ", the snapshot was built with " + built.webView());
-        }
-        if (!playServices.equals(built.playServices())) {
-            found.add("Play services is " + playServices + ", the snapshot was built with " + built.playServices());
         }
         return List.copyOf(found);
     }
@@ -91,7 +100,9 @@ public record Fingerprint(Screen screen, Map<DeviceSetting.Key, String> settings
         probe(parts, LOCALE, "getprop persist.sys.locale; getprop ro.product.locale");
         probe(parts, TIMEZONE, "getprop persist.sys.timezone");
         probe(parts, WEBVIEW, "dumpsys webviewupdate | grep 'Current WebView package'");
-        probe(parts, PLAY_SERVICES, "dumpsys package com.google.android.gms | grep versionName");
+        probe(parts, PLAY_SERVICES, "dumpsys package " + GMS + " | grep versionName");
+        probe(parts, PLAY_STORE, "dumpsys package " + VENDING + " | grep versionName");
+        probe(parts, PLAY_DISABLED, "pm list packages -d " + VENDING);
         for (DeviceSetting setting : recipe.settings()) {
             DeviceSetting.Key key = setting.key();
             probe(parts, SETTING + key, "settings get " + key.namespace().id() + " " + key.name());
@@ -125,8 +136,13 @@ public record Fingerprint(Screen screen, Map<DeviceSetting.Key, String> settings
         if (webView != null) webView = after(webView.replace(")", ""), ',');
         String playServices = first(sections.get(PLAY_SERVICES));
         if (playServices != null) playServices = after(playServices, '=');
+        String playStore = first(sections.get(PLAY_STORE));
+        if (playStore != null) playStore = after(playStore, '=');
+        boolean playDisabled = sections.getOrDefault(PLAY_DISABLED, List.of()).stream()
+                .anyMatch(line -> line.equals("package:" + VENDING));
         return new Fingerprint(new Screen(size[0], size[1], density[0]), settings, orUnread(first(sections.get(LOCALE))),
-                orUnread(first(sections.get(TIMEZONE))), orUnread(webView), orUnread(playServices));
+                orUnread(first(sections.get(TIMEZONE))), orUnread(webView), orUnread(playServices),
+                orUnread(playStore), !playDisabled);
     }
 
     /** This fingerprint as the JSON kept beside the snapshot. */
@@ -137,7 +153,8 @@ public record Fingerprint(Screen screen, Map<DeviceSetting.Key, String> settings
         ObjectNode values = root.putObject("settings");
         new TreeMap<>(settings.entrySet().stream().collect(Collectors.toMap(
                 e -> e.getKey().toString(), Map.Entry::getValue))).forEach(values::put);
-        root.put("locale", locale).put("timezone", timezone).put("webView", webView).put("playServices", playServices);
+        root.put("locale", locale).put("timezone", timezone).put("webView", webView).put("playServices", playServices)
+                .put("playStore", playStore).put("playEnabled", playEnabled);
         try {
             return JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root);
         } catch (JsonProcessingException e) {
@@ -161,7 +178,8 @@ public record Fingerprint(Screen screen, Map<DeviceSetting.Key, String> settings
             }
             return Optional.of(new Fingerprint(new Screen(shown.path("width").asInt(), shown.path("height").asInt(),
                     shown.path("dpi").asInt()), settings, root.path("locale").asText(), root.path("timezone").asText(),
-                    root.path("webView").asText(), root.path("playServices").asText()));
+                    root.path("webView").asText(), root.path("playServices").asText(),
+                    root.path("playStore").asText(UNREAD), root.path("playEnabled").asBoolean(true)));
         } catch (JsonProcessingException | IllegalArgumentException notAFingerprint) {
             return Optional.empty();
         }
@@ -178,6 +196,12 @@ public record Fingerprint(Screen screen, Map<DeviceSetting.Key, String> settings
     private static final String TIMEZONE = "timezone";
     private static final String WEBVIEW = "webview";
     private static final String PLAY_SERVICES = "play-services";
+    private static final String PLAY_STORE = "play-store";
+    private static final String PLAY_DISABLED = "play-disabled";
+    /** Google Play services' package. */
+    static final String GMS = "com.google.android.gms";
+    /** Google Play's package, the Play Store. */
+    static final String VENDING = "com.android.vending";
     private static final String SETTING = "setting ";
     private static final Pattern NUMBER = Pattern.compile("\\d+");
 

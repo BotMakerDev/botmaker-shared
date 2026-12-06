@@ -32,10 +32,11 @@ import java.util.Optional;
  * @param locale      the system language, a BCP 47 tag
  * @param timezone    the time zone, an IANA id
  * @param settings    the Android settings it holds, each read back before the snapshot is saved
+ * @param play        the Google Play versions it holds, Play itself disabled after they are reached
  */
 public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> images, EmulatorBuild emulator,
                               Screen screen, int ramMb, int cores, Gpu gpu, String locale, String timezone,
-                              List<DeviceSetting> settings) {
+                              List<DeviceSetting> settings, GooglePlay play) {
 
     public ReferenceDevice {
         Objects.requireNonNull(id, "id");
@@ -49,6 +50,7 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
         Objects.requireNonNull(locale, "locale");
         Objects.requireNonNull(timezone, "timezone");
         settings = List.copyOf(settings);
+        Objects.requireNonNull(play, "play");
     }
 
     /**
@@ -75,7 +77,48 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
      */
     public ReferenceDevice drawnBy(Gpu gpu) {
         return new ReferenceDevice(id, version, images, emulator, screen, ramMb, cores, gpu, locale, timezone,
-                settings);
+                settings, play);
+    }
+
+    /**
+     * The Google Play versions a reference holds (2026-12-06, spec {@code 2026-12-06-reference-play-frozen-design.md}).
+     * The build lets Play update itself and Play services, with no account signed in, until both are these, then
+     * disables Play, so no copy of the reference updates anything however long it runs. Play serves only its newest
+     * versions, so a PC whose build finds newer ones cannot build this reference: a new version of it is needed.
+     *
+     * @param playServices Google Play services' version, its {@code versionName} up to the first space
+     *                     ({@code 26.46.33})
+     * @param playStore    the Play Store's version, the same way ({@code 54.7.11-34})
+     */
+    public record GooglePlay(String playServices, String playStore) {
+
+        public GooglePlay {
+            Objects.requireNonNull(playServices, "playServices");
+            Objects.requireNonNull(playStore, "playStore");
+        }
+
+        /** The version a {@code versionName} names: its part before the first space, {@code 26.46.33}. */
+        public static String versionOf(String versionName) {
+            if (versionName == null) return "";
+            String name = versionName.strip();
+            int space = name.indexOf(' ');
+            return space < 0 ? name : name.substring(0, space);
+        }
+
+        /**
+         * Whether version {@code found} is past {@code wanted}: compared part by part on dots and dashes, numbers as
+         * numbers, any other part as text; a version that goes on where the other stops is the newer.
+         */
+        public static boolean newer(String found, String wanted) {
+            String[] a = versionOf(found).split("[.-]");
+            String[] b = versionOf(wanted).split("[.-]");
+            for (int i = 0; i < Math.min(a.length, b.length); i++) {
+                int order = a[i].matches("\\d{1,18}") && b[i].matches("\\d{1,18}")
+                        ? Long.compare(Long.parseLong(a[i]), Long.parseLong(b[i])) : a[i].compareTo(b[i]);
+                if (order != 0) return order > 0;
+            }
+            return a.length > b.length;
+        }
     }
 
     /**

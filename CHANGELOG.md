@@ -14,6 +14,16 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A reference holds the Google Play its recipe names, then Play is disabled** (2026-12-06, plan
+  `2026-12-06-reference-play-frozen.md`): a copy that ran a few minutes let Play update Play services in memory
+  (23.18.18 to 26.46.33), so two copies of one reference drew Google's sign-in differently. The recipe gains
+  `GooglePlay` (v1: Play services `26.46.33`, Play Store `54.7.11-34`); the build's new step *Updating Google Play*
+  waits, with no account, until Play has updated both to them, then runs `pm disable-user com.android.vending` before
+  the snapshot is saved. A newer version refuses the build (a new reference version is needed), ten minutes of nothing
+  fails it. The fingerprint reads the Play Store's version and whether Play is disabled, each a mismatch off the
+  recipe. The restrict-background cut is removed: it applies only under Data Saver, so it never held.
+  `EmulatorInstall.fromStore` turns a disabled Play on for its install and off again after.
+
 - Copies of a reference device (2026-12-06, plan `2026-12-06-reference-copies.md` phase 1): this PC's reference
   settings gain `copies` (`PcSettings.copies`, 1 by default, at most 8), and `AvdPlatform` lists a reference AVD as
   that many instances, `BotMaker_android-34_v1`, `BotMaker_android-34_v1 (2)`… (in brackets, since a launch target's `#` starts its page), each on a console port of its own and

@@ -407,6 +407,12 @@ class ReferenceBootTest {
             if (line.contains("getprop sys.boot_completed")) out = alive ? "1" : "";
             else if (line.contains("@@size")) {
                 out = readBacks.isEmpty() ? ReferenceBuildTest.readBack(false) : readBacks.removeFirst();
+            } else if (line.contains("dumpsys package com.google.android.gms")) {
+                out = "versionName=" + RECIPE.play().playServices();
+            } else if (line.contains("dumpsys package com.android.vending")) {
+                out = "versionName=" + RECIPE.play().playStore();
+            } else if (line.contains("pm list packages -d com.android.vending")) {
+                out = "package:com.android.vending";
             } else if (line.endsWith("emu kill")) {
                 listed.remove(Integer.parseInt(line.replaceAll(".*emulator-(\\d+).*", "$1")));
             }

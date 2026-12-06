@@ -52,7 +52,8 @@ class ReferenceBuildTest {
 
         assertInstanceOf(ReferenceBuild.Built.class, result);
         assertEquals(List.of(BuildStep.INSTALL_IMAGE, BuildStep.CREATE_AVD,
-                BuildStep.COLD_BOOT, BuildStep.APPLY_SETTINGS, BuildStep.FIRST_RUN, BuildStep.READ_BACK,
+                BuildStep.COLD_BOOT, BuildStep.APPLY_SETTINGS, BuildStep.FIRST_RUN, BuildStep.UPDATE_PLAY,
+                BuildStep.READ_BACK,
                 BuildStep.SAVE_SNAPSHOT, BuildStep.WRITE_FINGERPRINT), steps);
         assertTrue(host.ran("avdmanager create avd -n BotMaker_android-34_v1 -k " + PACKAGE));
         assertEquals(List.of("no\n"), host.inputs.entrySet().stream()
@@ -67,7 +68,7 @@ class ReferenceBuildTest {
         assertEquals(1, host.reads, "a device that reads as the recipe is read once");
         assertTrue(host.ran("enable-exclusive --category com.android.internal.systemui.navbar.threebutton"));
         assertFalse(host.ran("settings put secure ui_night_mode"), "the theme is set by uimode, never written");
-        assertTrue(host.ran("restrict-background-blacklist 10123"));
+        assertTrue(host.ran("pm disable-user --user 0 com.android.vending"));
         assertTrue(host.ran("grpc 8560 save reference"), "saved through the emulator's gRPC, never its console");
         assertTrue(host.ran("-grpc 8560"));
         assertFalse(host.ran("emu avd snapshot"));
@@ -133,8 +134,111 @@ class ReferenceBuildTest {
         assertInstanceOf(ReferenceBuild.Built.class, result);
         assertEquals(2, host.reads);
         assertEquals(2, steps.stream().filter(BuildStep.APPLY_SETTINGS::equals).count());
-        assertEquals(1, host.commands.stream().filter(c -> c.contains("pm list packages -U")).count(),
-                "Play is cut once");
+        assertEquals(1, host.commands.stream().filter(c -> c.contains("pm disable-user")).count(),
+                "Play is updated and disabled once");
+    }
+
+    @Test
+    void playIsWaitedOnUntilItIsTheRecipesThenDisabled() {
+        FakeHost host = new FakeHost(true, 14, readBack(false));
+        host.services = List.of("23.18.18 (190800-535401451)", "23.18.18 (190800-535401451)", "26.46.33 (190800-1)");
+        host.store = List.of("35.6.11-21 [0] [PR] 528895992", "54.7.11-34 [0] [PR] 1032188197");
+        List<BuildStep> steps = new ArrayList<>();
+
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), steps::add,
+                tools(), host);
+
+        assertInstanceOf(ReferenceBuild.Built.class, result);
+        assertTrue(steps.indexOf(BuildStep.UPDATE_PLAY) < steps.indexOf(BuildStep.READ_BACK), steps::toString);
+        assertTrue(host.order("monkey -p com.android.vending", "pm disable-user --user 0 com.android.vending",
+                "@@size", "save reference"));
+        assertFalse(host.ran("netpolicy"), "the background-data cut that never held is gone");
+    }
+
+    @Test
+    void aNewerPlayThanTheRecipesRefusesTheBuild() {
+        FakeHost host = new FakeHost(true, 14, readBack(false));
+        host.services = List.of("26.47.10 (190800-2)");
+
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), s -> {},
+                tools(), host);
+
+        String reason = assertInstanceOf(ReferenceBuild.Failed.class, result).reason();
+        assertTrue(reason.contains("26.47.10") && reason.contains("26.46.33")
+                && reason.contains("a new version of it is needed"), reason);
+        assertFalse(host.ran("save reference"));
+        assertFalse(host.ran("pm disable-user"));
+    }
+
+    @Test
+    void playThatUpdatesNothingForTenMinutesFailsTheBuild() {
+        FakeHost host = new FakeHost(true, 14, readBack(false));
+        host.services = List.of("23.18.18 (190800-535401451)");
+        host.store = List.of("35.6.11-21 [0] [PR] 528895992");
+
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), s -> {},
+                tools(), host);
+
+        String reason = assertInstanceOf(ReferenceBuild.Failed.class, result).reason();
+        assertTrue(reason.startsWith("Google Play updated nothing for 10 minutes"), reason);
+        assertTrue(host.clock >= ReferenceBuild.PLAY_STILL.toNanos(), "it waited the whole while, on the fake clock");
+        assertFalse(host.ran("save reference"));
+    }
+
+    @Test
+    void anUnreadVersionNeitherMovesNorKeepsTheWaitAlive() {
+        FakeHost host = new FakeHost(true, 14, readBack(false));
+        List<String> blips = new ArrayList<>();
+        for (int i = 0; i < 400; i++) blips.add(i % 2 == 0 ? "" : "23.18.18 (190800-535401451)");
+        host.services = blips;
+        host.store = List.of("35.6.11-21 [0] [PR] 528895992");
+
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), s -> {},
+                tools(), host);
+
+        String reason = assertInstanceOf(ReferenceBuild.Failed.class, result).reason();
+        assertTrue(reason.startsWith("Google Play updated nothing for 10 minutes"), reason);
+    }
+
+    @Test
+    void aDownloadUnderWayKeepsTheWaitAliveUntilTheLongestWhile() {
+        FakeHost host = new FakeHost(true, 14, readBack(false));
+        host.services = List.of("23.18.18 (190800-535401451)");
+        host.store = List.of("35.6.11-21 [0] [PR] 528895992");
+        host.downloading = true;
+
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), s -> {},
+                tools(), host);
+
+        String reason = assertInstanceOf(ReferenceBuild.Failed.class, result).reason();
+        assertTrue(reason.startsWith("Google Play took over 45 minutes"), reason);
+        assertTrue(host.commands.stream().filter(c -> c.contains("monkey -p com.android.vending")).count() > 1,
+                "Play is opened again while it waits");
+    }
+
+    @Test
+    void aPlayThatStaysOnFailsTheBuild() {
+        FakeHost host = new FakeHost(true, 14, readBack(false));
+        host.disableSticks = false;
+
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), s -> {},
+                tools(), host);
+
+        assertTrue(assertInstanceOf(ReferenceBuild.Failed.class, result).reason()
+                .startsWith("Google Play could not be disabled"));
+        assertFalse(host.ran("save reference"));
+    }
+
+    @Test
+    void playVersionsCompareByTheirNumbers() {
+        assertEquals("26.46.33", ReferenceDevice.GooglePlay.versionOf("26.46.33 (190800-1025939565)"));
+        assertEquals("54.7.11-34", ReferenceDevice.GooglePlay.versionOf(" 54.7.11-34 [0] [PR] 1032188197"));
+        assertTrue(ReferenceDevice.GooglePlay.newer("26.47.1", "26.46.33"));
+        assertTrue(ReferenceDevice.GooglePlay.newer("26.100.0", "26.46.33"), "numbers, not text");
+        assertTrue(ReferenceDevice.GooglePlay.newer("54.7.11-35", "54.7.11-34"));
+        assertFalse(ReferenceDevice.GooglePlay.newer("26.46.33", "26.46.33"));
+        assertFalse(ReferenceDevice.GooglePlay.newer("23.18.18", "26.46.33"));
+        assertFalse(ReferenceDevice.GooglePlay.newer("", "26.46.33"), "an unread version is not newer");
     }
 
     @Test
@@ -185,7 +289,9 @@ class ReferenceBuildTest {
 
         assertTrue(read.mismatches(RECIPE).isEmpty(), read.mismatches(RECIPE).toString());
         assertEquals("113.0.5672.136", read.webView());
-        assertEquals("23.33.16 (190400-559123785)", read.playServices());
+        assertEquals("26.46.33 (190800-1025939565)", read.playServices());
+        assertEquals("54.7.11-34 [0] [PR] 1032188197", read.playStore());
+        assertFalse(read.playEnabled());
         assertTrue(Fingerprint.readScript(RECIPE).contains("echo @@setting secure/ui_night_mode; "
                 + "settings get secure ui_night_mode"));
     }
@@ -202,7 +308,11 @@ class ReferenceBuildTest {
         out.append("@@size\nPhysical size: 1080x1920\n@@density\nPhysical density: 420\n");
         out.append("@@locale\nen-US\n\n@@timezone\nUTC\n");
         out.append("@@webview\nCurrent WebView package (name, version): (com.google.android.webview, 113.0.5672.136)\n");
-        out.append("@@play-services\n    versionName=23.33.16 (190400-559123785)\n");
+        out.append("@@play-services\n    versionName=26.46.33 (190800-1025939565)\n"
+                + "    versionName=23.18.18 (190800-535401451)\n");
+        out.append("@@play-store\n    versionName=54.7.11-34 [0] [PR] 1032188197\n"
+                + "    versionName=35.6.11-21 [0] [PR] 528895992\n");
+        out.append("@@play-disabled\npackage:com.android.vending\n");
         for (DeviceSetting setting : RECIPE.settings()) {
             String value = dark && setting.key().name().equals("ui_night_mode") ? "2" : setting.value();
             out.append("@@setting ").append(setting.key()).append('\n').append(value).append('\n');
@@ -222,6 +332,17 @@ class ReferenceBuildTest {
         String installOutput = "done";
         boolean emulatorRuns = true;
         boolean stopped;
+        /** The versions Play services and the Play Store read, in turn; the last answers every later read. */
+        List<String> services = List.of("26.46.33 (190800-1025939565)");
+        List<String> store = List.of("54.7.11-34 [0] [PR] 1032188197");
+        int serviceReads;
+        int storeReads;
+        boolean playDisabled;
+        boolean disableSticks = true;
+        boolean downloading;
+        int sessionReads;
+        /** The fake clock, moved only by {@link #pause}. */
+        long clock;
 
         FakeHost(boolean installed, int revision, String... readBacks) {
             this.installed = installed;
@@ -240,9 +361,19 @@ class ReferenceBuildTest {
                 out = installOutput;
                 if (!installOutput.contains("Accept?")) installed = true;
             } else if (line.contains("getprop sys.boot_completed")) out = "1";
-            else if (line.contains("pm list packages -U")) out = "package:com.android.vending uid:10123";
-            else if (line.contains("netpolicy list")) out = "Restrict background denylisted UIDs: 10123";
             else if (line.contains("@@size")) out = readBacks.get(Math.min(reads++, readBacks.size() - 1));
+            else if (line.contains("dumpsys package com.google.android.gms")) {
+                out = "  versionName=" + services.get(Math.min(serviceReads++, services.size() - 1)) + "\n";
+            } else if (line.contains("dumpsys package com.android.vending")) {
+                out = "  versionName=" + store.get(Math.min(storeReads++, store.size() - 1)) + "\n";
+            } else if (line.contains("Active install sessions")) {
+                // Each read a little further on while a download is under way.
+                out = downloading ? "Session 1:\n  appPackageName=com.google.android.gms\n  mProgress=0."
+                        + (sessionReads++) + "\n" : "";
+            } else if (line.contains("pm disable-user --user 0 com.android.vending")) playDisabled = disableSticks;
+            else if (line.contains("pm list packages -d com.android.vending") && playDisabled) {
+                out = "package:com.android.vending";
+            }
             return new Spawn.Completed(0, out);
         }
 
@@ -285,11 +416,13 @@ class ReferenceBuildTest {
 
         @Override
         public long nanoTime() {
-            return System.nanoTime();
+            return clock;
         }
 
         @Override
-        public void pause(Duration duration) {}
+        public void pause(Duration duration) {
+            clock += duration.toNanos();
+        }
 
         @Override
         public EmulatorGrpc.SnapshotState snapshot(int grpcPort, String id) {
