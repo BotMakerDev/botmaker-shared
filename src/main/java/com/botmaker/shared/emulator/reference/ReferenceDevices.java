@@ -132,25 +132,28 @@ public enum ReferenceDevices {
 
     /**
      * The instance name of copy {@code copy} (from 1) of the reference AVD {@code avd}: the AVD's own name for the
-     * first, {@code BotMaker_android-34_v1 #2} for the second. Each copy is one more Android place, booted read-only on
-     * a port of its own, so several runs play on one reference at once.
+     * first, {@code BotMaker_android-34_v1 (2)} for the second. Each copy is one more Android place, booted read-only on
+     * a port of its own, so several runs play on one reference at once. The number is in brackets, never after a
+     * {@code #}: an instance name sits in a launch target, {@code <package>@<instance>#<page>}, whose {@code #} starts
+     * the page (2026-12-06, the user's call).
      */
     public static String copyName(String avd, int copy) {
         if (copy < 1) throw new IllegalArgumentException("a copy is counted from 1: " + copy);
-        return copy == 1 ? avd : avd + COPY + copy;
+        return copy == 1 ? avd : avd + COPY_OPEN + copy + COPY_CLOSE;
     }
 
     /** The AVD an instance name runs: {@code name} itself, or the AVD a {@link #copyName copy's} name is of. */
     public static String avdOf(String name) {
         if (name == null) return "";
-        int at = name.lastIndexOf(COPY);
-        if (at <= 0) return name;
-        String number = name.substring(at + COPY.length());
+        int at = name.lastIndexOf(COPY_OPEN);
+        if (at <= 0 || !name.endsWith(COPY_CLOSE)) return name;
+        String number = name.substring(at + COPY_OPEN.length(), name.length() - COPY_CLOSE.length());
         return !number.isEmpty() && number.chars().allMatch(Character::isDigit) ? name.substring(0, at) : name;
     }
 
-    /** What separates a copy's number from its AVD's name. */
-    private static final String COPY = " #";
+    /** What opens and closes a copy's number after its AVD's name. */
+    private static final String COPY_OPEN = " (";
+    private static final String COPY_CLOSE = ")";
 
     /** Whether this version is retired from the offer: a new bot is never given it. */
     public boolean deprecated() {

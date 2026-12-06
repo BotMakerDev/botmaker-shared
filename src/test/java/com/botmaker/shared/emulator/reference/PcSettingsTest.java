@@ -5,6 +5,7 @@ package com.botmaker.shared.emulator.reference;
 
 import com.botmaker.shared.emulator.reference.PcSettings.Limits;
 import com.botmaker.shared.emulator.reference.PcSettings.WindowScale;
+import com.botmaker.shared.launch.LaunchSpec;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -58,11 +59,22 @@ class PcSettingsTest {
     void aCopyIsNamedAfterItsAvdAndReadsAsIt() {
         String avd = "BotMaker_android-34_v1";
         assertEquals(avd, ReferenceDevices.copyName(avd, 1));
-        assertEquals(avd + " #2", ReferenceDevices.copyName(avd, 2));
-        assertEquals(avd, ReferenceDevices.avdOf(avd + " #2"));
-        assertEquals("Pixel #x", ReferenceDevices.avdOf("Pixel #x"));
-        assertEquals(ReferenceDevices.ofAvd(avd), ReferenceDevices.ofAvd(avd + " #3"));
-        assertTrue(ReferenceDevices.ofAvd(avd + " #3").isPresent());
+        assertEquals(avd + " (2)", ReferenceDevices.copyName(avd, 2));
+        assertEquals(avd, ReferenceDevices.avdOf(avd + " (2)"));
+        assertEquals("Pixel (x)", ReferenceDevices.avdOf("Pixel (x)"));
+        assertEquals("Pixel (2", ReferenceDevices.avdOf("Pixel (2"));
+        assertEquals(ReferenceDevices.ofAvd(avd), ReferenceDevices.ofAvd(avd + " (3)"));
+        assertTrue(ReferenceDevices.ofAvd(avd + " (3)").isPresent());
+    }
+
+    /** A copy's name sits in a launch target, {@code <package>@<instance>#<page>}, and leaves its page whole. */
+    @Test
+    void aCopysLaunchTargetKeepsItsPage() {
+        String copy = ReferenceDevices.copyName("BotMaker_android-34_v1", 2);
+        LaunchSpec spec = LaunchSpec.emulatorApp("com.google.android.gms", copy, "google-sign-in");
+
+        assertEquals("google-sign-in", spec.emulatorPage());
+        assertEquals(copy, spec.emulatorInstance());
     }
 
     @Test

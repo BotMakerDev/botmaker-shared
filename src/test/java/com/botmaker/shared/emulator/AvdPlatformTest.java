@@ -115,7 +115,7 @@ class AvdPlatformTest {
         AvdPlatform.Slots slots = AvdPlatform.slots(List.of("Pixel_7", ref), lines, Map.of(ref, 5556),
                 Map.of("emulator-5556", ref), avd -> avd.equals(ref) ? 2 : 1);
 
-        assertEquals(List.of("Pixel_7", ref, ref + " #2"), slots.names());
+        assertEquals(List.of("Pixel_7", ref, ref + " (2)"), slots.names());
         assertEquals(Map.of(ref, 5556), slots.byArgs());
         assertEquals(Map.of("emulator-5556", ref), slots.nameBySerial());
 
@@ -139,8 +139,8 @@ class AvdPlatformTest {
         AvdPlatform.Slots two = AvdPlatform.slots(List.of(ref), lines, Map.of(ref, 5560),
                 Map.of("emulator-5556", ref, "emulator-5560", ref), avd -> 2);
 
-        assertEquals(Map.of(ref, 5556, ref + " #2", 5560), two.byArgs());
-        assertEquals(Map.of("emulator-5556", ref, "emulator-5560", ref + " #2"), two.nameBySerial());
+        assertEquals(Map.of(ref, 5556, ref + " (2)", 5560), two.byArgs());
+        assertEquals(Map.of("emulator-5556", ref, "emulator-5560", ref + " (2)"), two.nameBySerial());
 
         AvdPlatform.Slots one = AvdPlatform.slots(List.of(ref), lines, Map.of(ref, 5560), Map.of(), avd -> 1);
         assertEquals(List.of(ref), one.names());

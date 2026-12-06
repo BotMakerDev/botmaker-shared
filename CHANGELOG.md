@@ -16,7 +16,7 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 - Copies of a reference device (2026-12-06, plan `2026-12-06-reference-copies.md` phase 1): this PC's reference
   settings gain `copies` (`PcSettings.copies`, 1 by default, at most 8), and `AvdPlatform` lists a reference AVD as
-  that many instances, `BotMaker_android-34_v1`, `BotMaker_android-34_v1 #2`…, each on a console port of its own and
+  that many instances, `BotMaker_android-34_v1`, `BotMaker_android-34_v1 (2)`… (in brackets, since a launch target's `#` starts its page), each on a console port of its own and
   started read-only on the one AVD. Running copies take the slots in port order. `ReferenceDevices.copyName` names a
   copy and `ofAvd` reads a copy's name as its AVD, so every caller that finds a reference by an instance's name finds
   it for a copy too.
