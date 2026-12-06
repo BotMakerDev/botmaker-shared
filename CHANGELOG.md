@@ -14,6 +14,20 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **Game layers on the reference device** (2026-12-06): `emulator.reference.Layers` saves a game installed on the
+  reference as its own snapshot, `game-<package>-<versionCode>`. The install runs on a writable boot of the AVD.
+  That boot starts from the game's newest layer, or from the reference when the game has none. The save waits, for
+  up to 30 minutes, until no copy of the AVD runs; it never stops a live run. It then takes the boot lock and
+  refuses if a copy started meanwhile. A caller whose own device is a running copy is refused at once
+  (`Layers.refusal`). A layer is kept only when the device still holds the recipe's values afterwards
+  (`ReferenceBoot.check`). Its version is read from the package's own `dumpsys package` block. Saving a new version
+  deletes the game's older layers through gRPC `DeleteSnapshot` (`EmulatorGrpc.delete`). The layer the boot started
+  from is kept, and the next save deletes it. `ReferenceBoot.boot(recipe, snapshot, progress)`
+  boots a layer read-only. A layer that does not load fails the boot with "install the game on it again", since a
+  rebuild would not bring it back. `AndroidInstall` (the launch target's install, update and file install) goes
+  through the layer on a reference instance. An install whose game already has its layer answers up to date with
+  no boot. A Play-page wait there is refused, because the writable boot ends with
+  the install. `Layers.fromFile` serves the other file installs.
 - **Booting runs from the reference device** (2026-12-06): `emulator.reference.ReferenceBoot.boot(recipe, progress)`
   starts a read-only copy of the snapshot (`-snapshot reference -read-only -no-snapshot-save`) on a console port of its
   own, so several runs boot one AVD at once. It hands a copy over only when the emulator says it started from the

@@ -255,6 +255,11 @@ class ReferenceBuildTest {
             return true;
         }
 
+        @Override
+        public boolean delete(int grpcPort, String id) {
+            throw new AssertionError("a build deletes no snapshot");
+        }
+
         boolean ran(String part) {
             return commands.stream().anyMatch(c -> c.contains(part));
         }

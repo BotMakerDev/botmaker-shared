@@ -17,6 +17,7 @@ import com.botmaker.shared.emulator.reference.ReferenceBuild.Started;
 import com.botmaker.shared.emulator.reference.ReferenceBuild.Tools;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashSet;
@@ -30,27 +31,29 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
 
 /**
- * Boots a run's device: a read-only copy of a reference's snapshot, on a console port of its own, so several runs boot
- * the one AVD at once and none of them saves anything into it.
+ * Boots a run's device: a read-only copy of a reference's snapshot, or of a layer saved over it ({@link Layers}), on a
+ * console port of its own, so several runs boot the one AVD at once and none of them saves anything into it.
  *
  * <p>Before handing a copy over it checks the copy is the reference: the emulator says it started from the snapshot
  * (gRPC {@code ListSnapshots}, {@link SnapshotState#LOADED}), and the device's values are the recipe's and the
  * versions it was built with ({@link Fingerprint#drift}). A copy that is not, an emulator update that no longer loads
  * the snapshot for one, is stopped and the reference rebuilt from its recipe, once; a run never goes on a cold boot
- * without the recipe's settings. A rebuild waits for no other copy to be running, since it starts the AVD afresh.
+ * without the recipe's settings. A rebuild waits for no other copy to be running, since it starts the AVD afresh, and
+ * takes the layers with it: a layer that does not load is installed again, never rebuilt from here.
  */
 public final class ReferenceBoot {
 
     /** A boot from the snapshot takes seconds; one that falls back to a cold boot, minutes. */
-    private static final Duration BOOT = Duration.ofMinutes(5);
+    static final Duration BOOT = Duration.ofMinutes(5);
     private static final Duration READ = Duration.ofMinutes(1);
     /** Console ports this process handed out whose emulator the adb server does not list yet. */
     private static final Set<Integer> RESERVED = new HashSet<>();
     /**
-     * Copies boot under its read lock, a rebuild runs under its write lock: no copy starts on an AVD being made afresh,
-     * and two runs that both find drift do not build it together. This process only (Studio holds the core in-process).
+     * Copies boot under its read lock; a rebuild and a layer's save run under its write lock: no copy starts on an AVD
+     * being made afresh or written, and two runs that both find drift do not build it together. This process only
+     * (Studio holds the core in-process).
      */
-    private static final ReentrantReadWriteLock AVD = new ReentrantReadWriteLock();
+    static final ReentrantReadWriteLock AVD = new ReentrantReadWriteLock();
     /** How many rebuilds this process made: a run that waited out another's rebuild boots again, not rebuilds again. */
     private static final AtomicInteger REBUILDS = new AtomicInteger();
 
@@ -61,8 +64,13 @@ public final class ReferenceBoot {
      * {@link EmulatorGrpc#portFor} beside it.
      */
     public static List<String> command(Path emulator, ReferenceDevice recipe, int port) {
+        return command(emulator, recipe, ReferenceBuild.SNAPSHOT, port);
+    }
+
+    /** {@link #command(Path, ReferenceDevice, int)} of the snapshot {@code snapshot}: the reference or a layer. */
+    public static List<String> command(Path emulator, ReferenceDevice recipe, String snapshot, int port) {
         return List.of(emulator.toString(), "-avd", recipe.avdName(), "-port", Integer.toString(port),
-                "-grpc", Integer.toString(EmulatorGrpc.portFor(port)), "-snapshot", ReferenceBuild.SNAPSHOT,
+                "-grpc", Integer.toString(EmulatorGrpc.portFor(port)), "-snapshot", snapshot,
                 "-read-only", "-no-snapshot-save", "-no-boot-anim", "-no-audio");
     }
 
@@ -71,6 +79,14 @@ public final class ReferenceBoot {
      * {@code progress} having said why.
      */
     public static Optional<EmulatorInstance> boot(ReferenceDevice recipe, Consumer<String> progress) {
+        return boot(recipe, ReferenceBuild.SNAPSHOT, progress);
+    }
+
+    /**
+     * {@link #boot(ReferenceDevice, Consumer)} of the snapshot {@code snapshot}: the reference, or a layer over it
+     * ({@link Layers#newestGame}).
+     */
+    public static Optional<EmulatorInstance> boot(ReferenceDevice recipe, String snapshot, Consumer<String> progress) {
         Optional<Path> emulator = AndroidSdk.emulator();
         // The SDK's own adb only: another one restarts the server and breaks capture.
         Optional<Path> adb = AndroidSdk.adb();
@@ -78,7 +94,8 @@ public final class ReferenceBoot {
             progress.accept("The Android emulator and platform-tools are needed to boot the reference device");
             return Optional.empty();
         }
-        return boot(recipe, progress, emulator.get(), adb.get(), AndroidSdk.avdHome(), Host.REAL, Fleet.REAL);
+        return boot(recipe, snapshot, progress, emulator.get(), adb.get(), AndroidSdk.avdHome(), Host.REAL,
+                Fleet.REAL);
     }
 
     /** What else runs on this PC, and the rebuild, so a test can stand in for them. */
@@ -130,19 +147,19 @@ public final class ReferenceBoot {
     }
 
     /** How one copy's boot went. */
-    private sealed interface Attempt permits Up, Drifted, Failed {}
+    sealed interface Attempt permits Up, Drifted, Failed {}
 
     /** The copy is the reference, and runs. */
-    private record Up(EmulatorInstance instance) implements Attempt {}
+    record Up(EmulatorInstance instance) implements Attempt {}
 
     /** The copy is not the reference, and was stopped: a rebuild may mend it. */
-    private record Drifted(String why) implements Attempt {}
+    record Drifted(String why) implements Attempt {}
 
     /** The copy did not come up, and a rebuild would not change that. */
-    private record Failed(String why) implements Attempt {}
+    record Failed(String why) implements Attempt {}
 
-    static Optional<EmulatorInstance> boot(ReferenceDevice recipe, Consumer<String> progress, Path emulator, Path adb,
-                                           Path avdHome, Host host, Fleet fleet) {
+    static Optional<EmulatorInstance> boot(ReferenceDevice recipe, String snapshot, Consumer<String> progress,
+                                           Path emulator, Path adb, Path avdHome, Host host, Fleet fleet) {
         Objects.requireNonNull(progress, "progress");
         try {
             int seen = REBUILDS.get();
@@ -151,10 +168,10 @@ public final class ReferenceBoot {
                 return Optional.empty();
             }
             seen = REBUILDS.get();
-            Attempt first = attempt(recipe, progress, emulator, adb, avdHome, host, fleet);
+            Attempt first = attempt(recipe, snapshot, progress, emulator, adb, avdHome, host, fleet);
             if (first instanceof Drifted(String why)) {
                 if (!rebuild(recipe, avdHome, why, seen, progress, fleet)) return Optional.empty();
-                Attempt again = attempt(recipe, progress, emulator, adb, avdHome, host, fleet);
+                Attempt again = attempt(recipe, snapshot, progress, emulator, adb, avdHome, host, fleet);
                 if (again instanceof Drifted(String still)) {
                     return failed(progress, "The reference device " + recipe.displayName()
                             + " is still not itself after a rebuild: " + still);
@@ -175,8 +192,14 @@ public final class ReferenceBoot {
     }
 
     /** One copy booted and checked; stopped again unless it is {@link Up}. */
-    private static Attempt attempt(ReferenceDevice recipe, Consumer<String> progress, Path emulator, Path adb,
-                                   Path avdHome, Host host, Fleet fleet) throws IOException, InterruptedException {
+    private static Attempt attempt(ReferenceDevice recipe, String snapshot, Consumer<String> progress, Path emulator,
+                                   Path adb, Path avdHome, Host host, Fleet fleet)
+            throws IOException, InterruptedException {
+        // A rebuild takes the layers with it: a game layer gone is installed again, not booted cold.
+        if (!Files.isDirectory(snapshotFolder(avdHome, recipe, snapshot))) {
+            return new Failed("The reference device " + recipe.displayName() + " has no layer " + snapshot
+                    + ": install the game on it again");
+        }
         OptionalInt reserved = fleet.reservePort();
         if (reserved.isEmpty()) return new Failed("No free emulator port for the reference device");
         int port = reserved.getAsInt();
@@ -184,12 +207,12 @@ public final class ReferenceBoot {
         try {
             Tools tools = new Tools(null, null, null, emulator, adb, avdHome, port, EmulatorGrpc.portFor(port));
             progress.accept("Starting the reference device " + recipe.displayName() + "…");
-            Started started = host.start(command(emulator, recipe, port));
+            Started started = host.start(command(emulator, recipe, snapshot, port));
             Attempt result = null;
             try {
                 // A copy that dies is no proof against the snapshot (no KVM, a port taken meanwhile): an incompatible
                 // snapshot boots cold and says so through gRPC, so only that rebuilds.
-                result = ReferenceBuild.waitForBoot(tools, host, started, BOOT) ? check(recipe, tools, host)
+                result = ReferenceBuild.waitForBoot(tools, host, started, BOOT) ? check(recipe, snapshot, tools, host)
                         : new Failed(started.alive() ? "The reference device did not finish booting"
                         : "The emulator stopped while starting the reference device");
                 return result;
@@ -202,14 +225,26 @@ public final class ReferenceBoot {
         }
     }
 
-    /** Whether the booted copy is the reference: started from its snapshot, holding its values. */
-    private static Attempt check(ReferenceDevice recipe, Tools tools, Host host)
+    /** {@code <avd>/snapshots/<snapshot>}, where the emulator keeps a saved snapshot. */
+    static Path snapshotFolder(Path avdHome, ReferenceDevice recipe, String snapshot) {
+        return ReferenceBuild.avdFolder(avdHome, recipe).resolve("snapshots").resolve(snapshot);
+    }
+
+    /**
+     * Whether the booted copy is the reference: started from {@code snapshot}, holding the recipe's values. A layer that
+     * does not load is {@link Failed}: rebuilding the reference would not bring it back.
+     */
+    static Attempt check(ReferenceDevice recipe, String snapshot, Tools tools, Host host)
             throws IOException, InterruptedException {
-        SnapshotState state = host.snapshot(tools.grpcPort(), ReferenceBuild.SNAPSHOT);
+        SnapshotState state = host.snapshot(tools.grpcPort(), snapshot);
         if (state == SnapshotState.UNREACHABLE) {
             return new Failed("The emulator's gRPC did not answer on port " + tools.grpcPort());
         }
-        if (state != SnapshotState.LOADED) return new Drifted("its snapshot is " + state.displayName());
+        if (state != SnapshotState.LOADED) {
+            return snapshot.equals(ReferenceBuild.SNAPSHOT) ? new Drifted("its snapshot is " + state.displayName())
+                    : new Failed("The layer " + snapshot + " of the reference device is " + state.displayName()
+                    + ": install the game on it again");
+        }
         Spawn.Completed read = host.run(READ, ReferenceBuild.shell(tools, Fingerprint.readScript(recipe)));
         if (read == null || !read.ok()) {
             return new Failed("The device's values were not read: " + ReferenceBuild.said(read));

@@ -161,8 +161,41 @@ class ReferenceBootTest {
         assertFalse(command.contains("-no-snapshot-load") || command.contains("-wipe-data"));
     }
 
+    /** A run dealt a game boots its layer, read-only like the reference; a layer this PC lacks is refused, not booted. */
+    @Test
+    void aGameLayerBootsReadOnly() throws Exception {
+        String layer = Layers.gameSnapshot("com.example.game", 42);
+        FakeHost host = new FakeHost();
+        FakeFleet fleet = new FakeFleet(host);
+
+        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, EMULATOR, ADB, home, host, fleet).isEmpty());
+        assertTrue(said.getLast().contains("has no layer " + layer), said.getLast());
+        assertTrue(host.started.isEmpty());
+
+        Files.createDirectories(ReferenceBoot.snapshotFolder(home, RECIPE, layer));
+        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, EMULATOR, ADB, home, host, fleet).isPresent(),
+                said.toString());
+        List<String> command = host.started.getLast();
+        assertEquals(layer, command.get(command.indexOf("-snapshot") + 1));
+        assertTrue(command.contains("-read-only"));
+    }
+
+    /** A game layer that no longer loads is installed again: rebuilding the reference would not bring it back. */
+    @Test
+    void aLayerThatDoesNotLoadIsNotRebuilt() throws Exception {
+        String layer = Layers.gameSnapshot("com.example.game", 42);
+        Files.createDirectories(ReferenceBoot.snapshotFolder(home, RECIPE, layer));
+        FakeHost host = new FakeHost();
+        host.states.add(SnapshotState.INCOMPATIBLE);
+        FakeFleet fleet = new FakeFleet(host);
+
+        assertTrue(ReferenceBoot.boot(RECIPE, layer, said::add, EMULATOR, ADB, home, host, fleet).isEmpty());
+        assertEquals(0, fleet.rebuilds);
+        assertTrue(said.getLast().contains("install the game on it again"), said.getLast());
+    }
+
     private Optional<EmulatorInstance> boot(FakeHost host, FakeFleet fleet) {
-        return ReferenceBoot.boot(RECIPE, said::add, EMULATOR, ADB, home, host, fleet);
+        return ReferenceBoot.boot(RECIPE, ReferenceBuild.SNAPSHOT, said::add, EMULATOR, ADB, home, host, fleet);
     }
 
     private static Fingerprint clean() {
@@ -284,6 +317,11 @@ class ReferenceBootTest {
         @Override
         public boolean save(int grpcPort, String id) {
             throw new AssertionError("a boot saves nothing");
+        }
+
+        @Override
+        public boolean delete(int grpcPort, String id) {
+            throw new AssertionError("a boot deletes nothing");
         }
 
         boolean ran(String part) {

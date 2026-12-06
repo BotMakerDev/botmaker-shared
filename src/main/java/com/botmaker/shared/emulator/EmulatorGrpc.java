@@ -94,6 +94,22 @@ public final class EmulatorGrpc implements AutoCloseable {
         }
     }
 
+    /** Deletes the snapshot {@code id} from this emulator's AVD; whether the emulator said it did. */
+    public boolean delete(String id) {
+        try {
+            SnapshotPackage deleted = SnapshotServiceGrpc.newBlockingStub(channel)
+                    .withDeadlineAfter(ASK.toMillis(), TimeUnit.MILLISECONDS)
+                    .deleteSnapshot(SnapshotPackage.newBuilder().setSnapshotId(id).build());
+            if (!deleted.getSuccess()) {
+                Diag.log("[Emulator] gRPC DeleteSnapshot refused: " + deleted.getErr().toStringUtf8());
+            }
+            return deleted.getSuccess();
+        } catch (StatusRuntimeException e) {
+            Diag.log("[Emulator] gRPC DeleteSnapshot failed: " + e.getStatus().getCode());
+            return false;
+        }
+    }
+
     private static SnapshotState state(SnapshotDetails details) {
         return switch (details.getStatus()) {
             case Loaded -> SnapshotState.LOADED;

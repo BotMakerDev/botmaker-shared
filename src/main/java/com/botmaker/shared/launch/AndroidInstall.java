@@ -13,6 +13,8 @@ import com.botmaker.shared.emulator.EmulatorInstances;
 import com.botmaker.shared.emulator.GoogleAccount;
 import com.botmaker.shared.emulator.PlayDownload;
 import com.botmaker.shared.emulator.google.PlayAppInstall;
+import com.botmaker.shared.emulator.reference.Layers;
+import com.botmaker.shared.emulator.reference.ReferenceDevice;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -21,6 +23,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * An Android game on an emulator instance or a phone ({@code emu-app:<package>@<instance>}). Where its file comes
@@ -80,18 +83,20 @@ public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLi
 
     @Override
     public Result install(Consumer<String> progress) {
-        Device device = device(progress);
-        if (device.problem() != null) return device.problem();
-        if (device.facts().installedVersion() >= 0) {
-            return new Result(Outcome.UP_TO_DATE, name() + " is already on " + device.live().name() + ".");
-        }
-        return obtainAndInstall(device, progress, Outcome.INSTALLED);
+        // A reference that keeps the game's layer has it: asked of its folder, with no boot.
+        return onDevice(progress, layer -> new Result(Outcome.UP_TO_DATE, name() + " is already on the reference "
+                        + "device, as " + layer + "."),
+                device -> device.facts().installedVersion() >= 0
+                        ? new Result(Outcome.UP_TO_DATE, name() + " is already on " + device.live().name() + ".")
+                        : obtainAndInstall(device, progress, Outcome.INSTALLED));
     }
 
     @Override
     public Result update(Consumer<String> progress) {
-        Device device = device(progress);
-        if (device.problem() != null) return device.problem();
+        return onDevice(progress, null, device -> update(device, progress));
+    }
+
+    private Result update(Device device, Consumer<String> progress) {
         long installed = device.facts().installedVersion();
         if (installed < 0) return obtainAndInstall(device, progress, Outcome.INSTALLED);
         Optional<ApkLibrary.Entry> kept = library.newest(pkg(), device.facts().abis())
@@ -158,10 +163,8 @@ public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLi
         } catch (IOException e) {
             return new Result(Outcome.FAILED, e.getMessage());
         }
-        Device device = device(progress);
-        if (device.problem() != null) return device.problem();
-        Outcome outcome = device.facts().installedVersion() >= 0 ? Outcome.UPDATED : Outcome.INSTALLED;
-        return install(device, entry.file(), progress, outcome, Source.FILE);
+        return onDevice(progress, null, device -> install(device, entry.file(), progress,
+                device.facts().installedVersion() >= 0 ? Outcome.UPDATED : Outcome.INSTALLED, Source.FILE));
     }
 
     @Override
@@ -286,14 +289,52 @@ public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLi
     /** The instance, up, and what it says of the game; or why not. */
     private record Device(EmulatorInstance live, EmulatorInstall.DeviceFacts facts, Result problem) {}
 
-    private Device device(Consumer<String> progress) {
+    /**
+     * {@code work} done on the target's instance, up. On a reference device it is done on a writable boot of it and
+     * kept as a game layer ({@link Layers#game}, 2026-12-06): a read-only copy forgets what is installed on it. There
+     * {@code layered}, when given, answers for a game whose layer this PC keeps, before any boot; and a copy that runs
+     * is refused at once, since the writable boot would wait for it ({@link Layers#refusal}).
+     */
+    private Result onDevice(Consumer<String> progress, Function<String, Result> layered,
+                            Function<Device, Result> work) {
         Optional<EmulatorInstance> instance = EmulatorInstances.forApp(spec.emulatorInstance());
         if (instance.isEmpty()) {
-            return new Device(null, null, new Result(Outcome.FAILED, spec.emulatorInstance() == null
+            return new Result(Outcome.FAILED, spec.emulatorInstance() == null
                     ? "Pick the emulator or phone to install it on: this computer has none, or several."
-                    : "No emulator or phone named \"" + spec.emulatorInstance() + "\" is on this computer."));
+                    : "No emulator or phone named \"" + spec.emulatorInstance() + "\" is on this computer.");
         }
-        EmulatorInstall.DeviceFacts facts = EmulatorInstall.facts(instance.get(), pkg(), progress);
+        Optional<ReferenceDevice> reference = Layers.referenceOf(instance.get());
+        if (reference.isEmpty()) {
+            Device device = device(instance.get(), progress);
+            return device.problem() != null ? device.problem() : work.apply(device);
+        }
+        if (layered != null) {
+            Optional<String> kept = Layers.newestGame(reference.get(), pkg());
+            if (kept.isPresent()) return layered.apply(kept.get());
+        }
+        Optional<String> refused = Layers.refusal(instance.get());
+        if (refused.isPresent()) return new Result(Outcome.FAILED, refused.get());
+        Result[] done = new Result[1];
+        Layers.Outcome layer = Layers.game(reference.get(), pkg(), writable -> {
+            Device device = device(writable, progress);
+            done[0] = device.problem() != null ? device.problem() : work.apply(device);
+            return done[0].outcome() == Outcome.INSTALLED || done[0].outcome() == Outcome.UPDATED;
+        }, progress == null ? line -> {} : progress);
+        return switch (layer) {
+            case Layers.Saved saved -> new Result(done[0].outcome(), done[0].message()
+                    + " The reference device keeps it as " + saved.snapshot() + ".");
+            // The writable boot ends with the install: nobody is left to press anything on it.
+            case Layers.Unchanged unchanged -> done[0].outcome() == Outcome.WAITING_FOR_USER
+                    ? new Result(Outcome.FAILED, "On the reference device BotMaker installs only what it gets itself: "
+                    + "download " + name() + "'s file, then install it from the file.")
+                    : done[0];
+            case Layers.Failed(String why) -> new Result(Outcome.FAILED,
+                    done[0] != null && done[0].outcome() == Outcome.FAILED ? done[0].message() : why);
+        };
+    }
+
+    private Device device(EmulatorInstance instance, Consumer<String> progress) {
+        EmulatorInstall.DeviceFacts facts = EmulatorInstall.facts(instance, pkg(), progress);
         if (!facts.ok()) return new Device(null, facts, new Result(Outcome.FAILED, facts.problem()));
         return new Device(facts.live(), facts, null);
     }

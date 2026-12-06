@@ -150,6 +150,9 @@ public final class ReferenceBuild {
         /** Saves that emulator's running device as the snapshot {@code id}; whether it did. */
         boolean save(int grpcPort, String id);
 
+        /** Deletes that emulator's snapshot {@code id}; whether it did. */
+        boolean delete(int grpcPort, String id);
+
         Host REAL = new Host() {
             @Override
             public Spawn.Completed run(Duration timeout, List<String> command)
@@ -208,6 +211,13 @@ public final class ReferenceBuild {
             public boolean save(int grpcPort, String id) {
                 try (EmulatorGrpc grpc = EmulatorGrpc.open(grpcPort)) {
                     return grpc.save(id);
+                }
+            }
+
+            @Override
+            public boolean delete(int grpcPort, String id) {
+                try (EmulatorGrpc grpc = EmulatorGrpc.open(grpcPort)) {
+                    return grpc.delete(id);
                 }
             }
         };
