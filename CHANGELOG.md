@@ -14,6 +14,9 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **What a window shows of a reference device** (2026-12-06): `Layers.games(recipe)` lists the game layers this PC
+  keeps, `ReferenceBoot.running(recipe)` counts the copies running, and `ReferenceBoot.rebuild(recipe, progress)`
+  builds it afresh now with this PC's settings, refused while a copy runs.
 - **This PC's own settings for the reference devices** (2026-12-06): `PcSettings` holds memory, cores (0 for the
   recipe's own, 4096 MB and 4 cores in v1), the window's scale (`WindowScale`: 50, 75 or 100 %) and sound. Memory
   runs from 2048 MB to the PC's total less 2 GB, and cores from 2 to the PC's count (`refusal(Limits.host())`).

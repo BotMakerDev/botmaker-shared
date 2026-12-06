@@ -102,6 +102,27 @@ public final class ReferenceBoot {
         }
     }
 
+    /** How many copies of {@code recipe} run on this PC now. It asks adb, so never on a UI thread. */
+    public static int running(ReferenceDevice recipe) {
+        return Fleet.REAL.running(recipe.avdName()).size();
+    }
+
+    /**
+     * Builds {@code recipe} afresh now with this PC's settings ({@link ThisPc#settings}), the user's own ask: its game
+     * layers go with it. Refused, said to {@code progress}, while a copy runs; whether it now is built.
+     */
+    public static boolean rebuild(ReferenceDevice recipe, Consumer<String> progress) throws InterruptedException {
+        Optional<PcSettings> pc = ThisPc.read();
+        if (pc.isEmpty()) {
+            progress.accept("This PC's settings for the reference devices were not read: nothing is rebuilt");
+            return false;
+        }
+        return rebuild(recipe, pc.get(), AndroidSdk.avdHome(), "asked on this PC", ASKED, progress, Fleet.REAL);
+    }
+
+    /** The {@code seen} of a rebuild the user asked for: another run's rebuild never stands in for it. */
+    private static final int ASKED = -1;
+
     /** {@link PcSettings#drift} of the AVD's {@code config.ini}; a missing file is drift too. */
     static List<String> configDrift(Path avdHome, ReferenceDevice recipe, PcSettings pc, Host host)
             throws IOException {
@@ -384,7 +405,7 @@ public final class ReferenceBoot {
                                    Consumer<String> progress, Fleet fleet) throws InterruptedException {
         AVD.writeLock().lockInterruptibly();
         try {
-            if (REBUILDS.get() != seen && ReferenceBuild.isBuilt(recipe, avdHome)) return true;
+            if (seen != ASKED && REBUILDS.get() != seen && ReferenceBuild.isBuilt(recipe, avdHome)) return true;
             // A rebuild starts the AVD afresh: its game layers go with it, and each game is installed again.
             Set<Integer> others = fleet.running(recipe.avdName());
             if (!others.isEmpty()) {

@@ -72,6 +72,22 @@ public final class Layers {
         return GAME + packageName + "-" + versionCode;
     }
 
+    /** The game layers this PC keeps on {@code recipe}, by snapshot name ({@link #gameSnapshot}), sorted. */
+    public static List<String> games(ReferenceDevice recipe) {
+        return games(AndroidSdk.avdHome(), recipe);
+    }
+
+    static List<String> games(Path avdHome, ReferenceDevice recipe) {
+        Path snapshots = ReferenceBuild.avdFolder(avdHome, recipe).resolve("snapshots");
+        if (!Files.isDirectory(snapshots)) return List.of();
+        try (Stream<Path> each = Files.list(snapshots)) {
+            return each.filter(Files::isDirectory).map(path -> path.getFileName().toString())
+                    .filter(name -> name.startsWith(GAME)).sorted().toList();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
     /** The version codes of {@code packageName} whose game layer this PC keeps on {@code recipe}, lowest first. */
     static List<Long> gameVersions(Path avdHome, ReferenceDevice recipe, String packageName) {
         Path snapshots = ReferenceBuild.avdFolder(avdHome, recipe).resolve("snapshots");

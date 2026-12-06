@@ -120,6 +120,8 @@ class LayersTest {
         assertEquals(older, command.get(command.indexOf("-snapshot") + 1));
         assertEquals(List.of("save " + Layers.gameSnapshot(GAME, 42), "delete " + oldest), host.grpc);
         assertEquals(List.of(41L, 42L), Layers.gameVersions(home, RECIPE, GAME));
+        assertEquals(List.of(older, Layers.gameSnapshot(GAME, 42), Layers.gameSnapshot(GAME + ".beta", 7)).stream()
+                .sorted().toList(), Layers.games(home, RECIPE));
     }
 
     /** The game's own version code, not one of another block of {@code dumpsys package}. */
