@@ -97,6 +97,11 @@ public final class LayerRecords {
         change(avdHome, recipe, snapshot, record -> record.failedFor(why, fingerprint));
     }
 
+    /** Forgets that the last setup walk on layer {@code snapshot} failed, so a changed setup is tried again. */
+    public static void clearFailed(Path avdHome, ReferenceDevice recipe, String snapshot) throws IOException {
+        change(avdHome, recipe, snapshot, LayerRecord::retried);
+    }
+
     private static void change(Path avdHome, ReferenceDevice recipe, String snapshot, UnaryOperator<LayerRecord> how)
             throws IOException {
         synchronized (LOCK) {

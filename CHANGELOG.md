@@ -14,6 +14,8 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A failed setup is tried again after a change** (2026-12-07, plan `2026-12-07-game-setup-layer.md` phase 5):
+  `LayerRecords.clearFailed` (and `LayerRecord.retried`) forgets a layer's failed walk, keeping its stale mark.
 - **What a setup walk needs of the reference** (2026-12-07, plan `2026-12-07-game-setup-layer.md` phase 4):
   `WritableSession.forceStop` stops a package before its layer is saved, `WritableSession.markFailed` notes on the
   kept layer why a walk failed, `Layers.newestGameVersion` gives the newest game layer's version code, and

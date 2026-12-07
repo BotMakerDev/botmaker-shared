@@ -64,6 +64,11 @@ public record LayerRecord(String bot, Path botFolder, String fingerprint, Instan
                 Optional.ofNullable(of));
     }
 
+    /** This record with no failed walk noted: the setup changed since, and is tried again. */
+    public LayerRecord retried() {
+        return new LayerRecord(bot, botFolder, fingerprint, at, stale, Optional.empty(), Optional.empty());
+    }
+
     /** A blank reason would mark nothing, the compact constructor dropping it: refused. */
     private static String reason(String why) {
         if (Objects.requireNonNull(why, "why").isBlank()) throw new IllegalArgumentException("a mark needs a reason");

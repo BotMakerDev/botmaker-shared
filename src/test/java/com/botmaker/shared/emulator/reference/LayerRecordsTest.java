@@ -65,6 +65,19 @@ class LayerRecordsTest {
         assertTrue(read.stale().isPresent(), "a failure keeps the stale mark: the layer is still owed");
     }
 
+    /** A setup changed since the walk that failed is tried again: the failure goes, the stale mark stays. */
+    @Test
+    void clearFailedKeepsTheStaleMark() throws IOException {
+        LayerRecords.write(avdHome, RECIPE, LAYER, made());
+        LayerRecords.markStale(avdHome, RECIPE, LAYER, "the game asked to download content");
+        LayerRecords.markFailed(avdHome, RECIPE, LAYER, "the ready screen is not met", "fedcba9876543210");
+        LayerRecords.clearFailed(avdHome, RECIPE, LAYER);
+        LayerRecord read = LayerRecords.read(avdHome, RECIPE, LAYER).orElseThrow();
+        assertEquals(Optional.empty(), read.failed());
+        assertEquals(Optional.empty(), read.failedFingerprint());
+        assertEquals(Optional.of("the game asked to download content"), read.stale());
+    }
+
     @Test
     void aBareLayerMarkedStaleGetsARecordOfTheMarkOnly() throws IOException {
         Files.createDirectories(LayerRecords.file(avdHome, RECIPE, LAYER).getParent());
