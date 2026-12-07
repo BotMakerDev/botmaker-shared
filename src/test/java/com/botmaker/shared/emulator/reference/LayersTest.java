@@ -85,6 +85,17 @@ class LayersTest {
         assertEquals("BotMaker_android-34_v1", installedOn.getFirst().name());
     }
 
+    /** A copy started to play a game boots its layer, not the bare reference; a command naming none is left alone. */
+    @Test
+    void aCopyBootsTheGamesLayer() {
+        List<String> copy = List.of("emulator", "-avd", "BotMaker_android-34_v1", "-snapshot", "reference",
+                "-read-only");
+        assertEquals(List.of("emulator", "-avd", "BotMaker_android-34_v1", "-snapshot",
+                Layers.gameSnapshot(GAME, 42), "-read-only"), Layers.withSnapshot(copy, Layers.gameSnapshot(GAME, 42)));
+        List<String> none = List.of("emulator", "-avd", "Phone");
+        assertEquals(none, Layers.withSnapshot(none, "game-x-1"));
+    }
+
     /** Runs that never end make the save give up, untouched, rather than wait for ever or stop them. */
     @Test
     void layerSaveGivesUpOnRunsThatGoOn() {

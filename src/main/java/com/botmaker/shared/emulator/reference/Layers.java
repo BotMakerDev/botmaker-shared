@@ -119,6 +119,26 @@ public final class Layers {
         return versions.isEmpty() ? Optional.empty() : Optional.of(gameSnapshot(packageName, versions.getLast()));
     }
 
+    /**
+     * {@code instance} as it starts to play {@code packageName}: a copy of a reference boots the game's newest layer
+     * instead of the bare reference, its launch command's {@code -snapshot} swapped (2026-12-07: nothing booted a run
+     * onto its game, so a copy said the game was not installed). Unchanged for another device, or a game with no layer.
+     */
+    public static EmulatorInstance onGame(EmulatorInstance instance, String packageName) {
+        Optional<String> layer = referenceOf(instance).flatMap(recipe -> newestGame(recipe, packageName));
+        return layer.map(snapshot -> instance.withCommands(withSnapshot(instance.launchCommand(), snapshot),
+                instance.stopCommand())).orElse(instance);
+    }
+
+    /** {@code command} booting {@code snapshot}; unchanged when it names none. Pure. */
+    static List<String> withSnapshot(List<String> command, String snapshot) {
+        int at = command.indexOf("-snapshot");
+        if (at < 0 || at + 1 >= command.size()) return command;
+        List<String> swapped = new ArrayList<>(command);
+        swapped.set(at + 1, snapshot);
+        return swapped;
+    }
+
     /** The reference {@code instance} is a copy of, drawn as its AVD is; empty for any other device. */
     public static Optional<ReferenceDevice> referenceOf(EmulatorInstance instance) {
         return instance == null ? Optional.empty() : ReferenceDevices.ofAvd(instance.name());

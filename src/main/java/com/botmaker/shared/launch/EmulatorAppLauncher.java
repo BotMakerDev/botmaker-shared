@@ -18,6 +18,7 @@ import com.botmaker.shared.emulator.QuietRun;
 import com.botmaker.shared.emulator.WaydroidApps;
 import com.botmaker.shared.emulator.WaydroidCli;
 import com.botmaker.shared.emulator.WaydroidStatus;
+import com.botmaker.shared.emulator.reference.Layers;
 
 import java.time.Duration;
 import java.util.List;
@@ -89,7 +90,7 @@ public final class EmulatorAppLauncher {
                 return Outcome.failed("This BotMaker doesn't know the page '" + page + "' of " + packageName
                         + ". Pick its start page again in the Game window.");
             }
-            return withReadyEmulator(instance, progress, (device, live) -> {
+            return withReadyEmulator(instance, packageName, progress, (device, live) -> {
                 report(progress, "Opening " + page + " on " + live.name() + "…");
                 Diag.log("[Target] emu-app: opening " + page + " of " + packageName + " on " + instance);
                 QuietRun.calm(device);
@@ -100,7 +101,7 @@ public final class EmulatorAppLauncher {
         if (match.isPresent() && match.get().platformId() == PlatformId.WAYDROID) {
             return startWaydroid(packageName, match.get(), progress);
         }
-        return withReadyEmulator(instance, progress, (device, live) -> {
+        return withReadyEmulator(instance, packageName, progress, (device, live) -> {
             report(progress, "Starting " + packageName + " on " + live.name() + "…");
             Diag.log("[Target] emu-app: starting " + packageName + " on " + instance);
             QuietRun.calm(device);
@@ -446,6 +447,26 @@ public final class EmulatorAppLauncher {
         }
     }
 
+    /**
+     * Stops {@code copy}, a running copy of a reference, when it lacks {@code packageName}: it booted the bare reference
+     * or another game's layer, and only a fresh boot loads the game's. A copy is read-only, so its stop loses nothing.
+     */
+    private static void restartWithoutGame(EmulatorInstance copy, String packageName, Consumer<String> progress) {
+        if (!EmulatorLiveness.running(copy)) return;
+        try (AdbDevice device = connect(copy)) {
+            if (device.isInstalled(packageName)) return;
+        } catch (Exception e) {
+            return;
+        }
+        Diag.log("[Target] emu-app: " + copy.name() + " runs without " + packageName + ": restarting it on the game");
+        report(progress, "Restarting " + copy.name() + " on " + packageName + "…");
+        try {
+            EmulatorLauncher.stopAndWait(copy, Duration.ofSeconds(30));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** One thing done with a live device, given the instance as discovery currently describes it. */
     @FunctionalInterface
     private interface DeviceAction {
@@ -460,14 +481,17 @@ public final class EmulatorAppLauncher {
      * while Android was still booting, so the launcher intent went to a system that couldn't resolve it, and
      * the failure looked exactly like success.
      */
-    private static Outcome withReadyEmulator(String instance, Consumer<String> progress, DeviceAction action) {
+    private static Outcome withReadyEmulator(String instance, String packageName, Consumer<String> progress,
+                                             DeviceAction action) {
         Optional<EmulatorInstance> match = find(instance);
         if (match.isEmpty()) {
             Diag.log("[Target] emu-app: no emulator instance named '" + instance + "'");
             return Outcome.failed("No emulator instance named '" + instance + "' was found. Open the emulator "
                     + "picker to see what this machine has, and re-pick the launch target.");
         }
-        Optional<EmulatorInstance> ready = EmulatorReadiness.bringUp(match.get(), progress);
+        EmulatorInstance target = Layers.onGame(match.get(), packageName);
+        if (target != match.get()) restartWithoutGame(target, packageName, progress);
+        Optional<EmulatorInstance> ready = EmulatorReadiness.bringUp(target, progress);
         if (ready.isEmpty()) {
             Diag.log("[Target] emu-app: instance '" + instance + "' did not become ready");
             return Outcome.failed(EmulatorReadiness.notReady(match.get()));

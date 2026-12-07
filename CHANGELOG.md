@@ -14,6 +14,10 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A reference copy started for a game boots the game's layer** (2026-12-07): `EmulatorAppLauncher` starts a copy
+  through `Layers.onGame`, its `-snapshot` the package's newest layer instead of the bare `reference`, and restarts a
+  running copy that lacks the game (a copy is read-only, nothing is lost). Before, every copy booted `reference` and
+  said the game was not installed, though `install_game` had saved its layer.
 - **A reference emulator's temp folder is below the cache, emptied at each start** (2026-12-07): `ReferenceBuild.Tools.env`
   sets `ANDROID_TMP` to `<cache>/emulator-tmp/<port>/`, which `Host.REAL.start` empties first (no emulator holds the
   port then). A read-only copy writes its disk overlay there; in the default `/tmp/android-<user>/`, a tmpfs, the
