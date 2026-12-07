@@ -74,6 +74,13 @@ public final class LayerRecords {
         }
     }
 
+    /** Removes layer {@code snapshot}'s record, leaving it bare; nothing when it has none. */
+    public static void clear(Path avdHome, ReferenceDevice recipe, String snapshot) throws IOException {
+        synchronized (LOCK) {
+            Files.deleteIfExists(file(avdHome, recipe, snapshot));
+        }
+    }
+
     /**
      * Marks layer {@code snapshot} stale for {@code why}, keeping the rest of its record; a layer already stale keeps
      * its first reason, and a bare one gets a record holding only the mark. A layer this PC does not keep is left

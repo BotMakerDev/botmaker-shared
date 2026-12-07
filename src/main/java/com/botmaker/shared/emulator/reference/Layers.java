@@ -4,21 +4,16 @@
 package com.botmaker.shared.emulator.reference;
 
 import com.botmaker.shared.Diag;
-import com.botmaker.shared.Spawn;
 import com.botmaker.shared.emulator.AndroidSdk;
 import com.botmaker.shared.emulator.ApkFile;
-import com.botmaker.shared.emulator.AvdPlatform;
 import com.botmaker.shared.emulator.EmulatorGrpc;
-import com.botmaker.shared.emulator.EmulatorGrpc.SnapshotState;
 import com.botmaker.shared.emulator.EmulatorInstall;
 import com.botmaker.shared.emulator.EmulatorInstance;
 import com.botmaker.shared.emulator.EmulatorLiveness;
-import com.botmaker.shared.emulator.EmulatorState;
 import com.botmaker.shared.emulator.PlatformId;
 import com.botmaker.shared.emulator.PlayStoreSearch;
 import com.botmaker.shared.emulator.reference.ReferenceBoot.Fleet;
 import com.botmaker.shared.emulator.reference.ReferenceBuild.Host;
-import com.botmaker.shared.emulator.reference.ReferenceBuild.Started;
 import com.botmaker.shared.emulator.reference.ReferenceBuild.Tools;
 
 import java.io.IOException;
@@ -29,10 +24,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.OptionalInt;
 import java.util.OptionalLong;
-import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -42,14 +36,13 @@ import java.util.stream.Stream;
  * reference with one game installed, so a run boots straight onto it, read-only like the reference
  * ({@link ReferenceBoot#boot(ReferenceDevice, String, Consumer)}).
  *
- * <p>A layer is saved by a writable boot of the AVD, which the emulator allows only while no other copy of it runs. Of
- * the two ways the plan left open, waiting until no run uses the AVD or giving each layer an AVD folder of its own, it
- * waits: a copy of the folder is gigabytes per game, and an install is rare beside the runs. The save waits until no
- * copy runs, giving up after {@link #WAIT}, then holds {@link ReferenceBoot#AVD}'s write lock, so no copy of this
- * process starts while it writes, and refuses when one started meanwhile; a live run is never stopped for it. The lock
- * is this process's only: another process's copy starting in between is seen by the emulator, not by this class. Since
- * nothing runs on the AVD then, a game's older layers are deleted as its new one is saved, all but the one the boot
- * started from, which goes at the next save.
+ * <p>A layer is saved by a writable boot of the AVD, a {@link WritableSession}, which the emulator allows only while no
+ * other copy of it runs. Of the two ways the plan left open, waiting until no run uses the AVD or giving each layer an
+ * AVD folder of its own, it waits: a copy of the folder is gigabytes per game, and an install is rare beside the runs.
+ * The session waits until no copy runs, giving up after {@link #WAIT}, and holds {@link ReferenceBoot#AVD}'s write lock
+ * while open; a live run is never stopped for it. The lock is this process's only: another process's copy starting in
+ * between is seen by the emulator, not by this class. Since nothing runs on the AVD then, a game's older layers are
+ * deleted as its new one is saved, all but the one the boot started from, which goes at the next save.
  *
  * <p>A caller whose device is a copy of the reference that runs is refused at once ({@link #refusal}): it would
  * wait for itself.
@@ -62,7 +55,6 @@ public final class Layers {
     /** How long a save waits for the runs on the AVD to end. */
     static final Duration WAIT = Duration.ofMinutes(30);
     static final Duration POLL = Duration.ofSeconds(5);
-    private static final Duration READ = Duration.ofMinutes(1);
     private static final String GAME = "game-";
     private static final Pattern VERSION_CODE = Pattern.compile("versionCode=(\\d+)");
 
@@ -236,111 +228,29 @@ public final class Layers {
         if (packageName == null || !PlayStoreSearch.PACKAGE.matcher(packageName).matches()) {
             return failed("Not an Android package name: " + packageName);
         }
-        if (!ReferenceBuild.isBuilt(recipe, avdHome)) {
-            return failed("The reference device " + recipe.displayName() + " is not built yet: start it once, then "
-                    + "install the game");
-        }
-        try {
-            // Waited out before the lock, so the runs booting meanwhile are not held up for the whole wait.
-            Optional<String> busy = awaitIdle(recipe, progress, host, fleet);
-            if (busy.isPresent()) return failed(busy.get());
-            ReferenceBoot.AVD.writeLock().lockInterruptibly();
-            try {
-                // A copy may have started between the wait and the lock: looked at again, refused rather than waited.
-                Set<Integer> started = fleet.running(recipe.avdName());
-                if (!started.isEmpty()) {
-                    return failed("A copy of the reference device " + recipe.displayName() + " started meanwhile: "
-                            + "stop it, then install again");
-                }
-                OptionalInt reserved = fleet.reservePort();
-                if (reserved.isEmpty()) return failed("No free emulator port for the reference device");
-                try {
-                    return onWritable(recipe, packageName, install, progress, avdHome, host,
-                            new Tools(sdk, null, null, emulator, adb, avdHome, reserved.getAsInt(),
-                                    EmulatorGrpc.portFor(reserved.getAsInt())));
-                } finally {
-                    fleet.release(reserved.getAsInt());
-                }
-            } finally {
-                ReferenceBoot.AVD.writeLock().unlock();
-            }
+        // The newest layer as it is once the session holds the AVD: another save may have replaced it meanwhile.
+        Supplier<String> base = () -> {
+            List<Long> kept = gameVersions(avdHome, recipe, packageName);
+            return kept.isEmpty() ? ReferenceBuild.SNAPSHOT : gameSnapshot(packageName, kept.getLast());
+        };
+        return switch (WritableSession.open(recipe, base, progress, sdk, emulator, adb, avdHome, host, fleet)) {
+            case WritableSession.Refused(String why) -> new Failed(why);
+            case WritableSession.Open(WritableSession session) -> installed(session, packageName, install);
+        };
+    }
+
+    /** The install on the open session, then the save; the session is closed whatever happened. */
+    private static Outcome installed(WritableSession session, String packageName, Install install) {
+        try (session) {
+            if (!install.onto(session.instance())) return new Unchanged();
+            OptionalLong read = session.versionCode(packageName);
+            if (read.isEmpty()) return failed(packageName + " is not on the reference device after its install");
+            return session.save(packageName, read.getAsLong(), LayerRecord.bare());
         } catch (IOException e) {
-            return failed("The reference device did not boot to install " + packageName + ": " + e.getMessage());
+            return failed("The reference device did not say which " + packageName + " it has: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return failed("The install on the reference device was stopped");
-        }
-    }
-
-    /** Waits until no copy of {@code recipe} runs; why not, when some still do after {@link #WAIT}. */
-    private static Optional<String> awaitIdle(ReferenceDevice recipe, Consumer<String> progress, Host host,
-                                              Fleet fleet) throws InterruptedException {
-        long deadline = host.nanoTime() + WAIT.toNanos();
-        boolean said = false;
-        while (true) {
-            Set<Integer> running = fleet.running(recipe.avdName());
-            if (running.isEmpty()) return Optional.empty();
-            String runs = running.size() == 1 ? "1 copy runs" : running.size() + " copies run";
-            if (host.nanoTime() >= deadline) {
-                return Optional.of("The reference device " + recipe.displayName() + " is still in use (" + runs
-                        + "): stop its runs, then install again");
-            }
-            if (!said) {
-                progress.accept(runs + " of the reference device " + recipe.displayName() + ": the game is installed "
-                        + "once they end");
-                said = true;
-            }
-            host.pause(POLL);
-        }
-    }
-
-    /** The writable boot, the install, the check and the save; the emulator is stopped at the end whatever happened. */
-    private static Outcome onWritable(ReferenceDevice recipe, String packageName, Install install,
-                                      Consumer<String> progress, Path avdHome, Host host, Tools tools)
-            throws IOException, InterruptedException {
-        List<Long> kept = gameVersions(avdHome, recipe, packageName);
-        String base = kept.isEmpty() ? ReferenceBuild.SNAPSHOT : gameSnapshot(packageName, kept.getLast());
-        progress.accept("Starting the reference device " + recipe.displayName() + " to install " + packageName + "…");
-        Started started = host.start(writableCommand(tools.emulator(), recipe, base, tools.port()), tools.env());
-        try {
-            if (!ReferenceBuild.waitForBoot(tools, host, started, ReferenceBoot.BOOT)) {
-                return failed(started.alive() ? "The reference device did not finish booting"
-                        : "The emulator stopped while starting the reference device");
-            }
-            SnapshotState state = host.snapshot(tools.grpcPort(), base);
-            if (state != SnapshotState.LOADED) {
-                return failed("The reference device did not start from " + base + " (" + state.displayName()
-                        + "): start it once to rebuild it, then install again");
-            }
-            if (!install.onto(AvdPlatform.instance(recipe.avdName(), tools.port(), EmulatorState.RUNNING,
-                    tools.emulator(), tools.adb()))) {
-                return new Unchanged();
-            }
-            Spawn.Completed dumped = host.run(READ, ReferenceBuild.shell(tools, "dumpsys package " + packageName));
-            OptionalLong read = versionCode(dumped == null ? "" : dumped.output(), packageName);
-            if (read.isEmpty()) return failed(packageName + " is not on the reference device after its install");
-            long version = read.getAsLong();
-            String why = switch (ReferenceBoot.check(recipe, base, tools, host)) {
-                case ReferenceBoot.Up up -> null;
-                case ReferenceBoot.Drifted(String drift) -> "the install changed the device: " + drift;
-                case ReferenceBoot.Failed(String failure) -> failure;
-            };
-            if (why != null) return failed("The game layer of " + packageName + " was not kept: " + why);
-            String snapshot = gameSnapshot(packageName, version);
-            progress.accept("Saving " + snapshot + " on the reference device " + recipe.displayName() + "…");
-            if (!host.save(tools.grpcPort(), snapshot)) {
-                return failed("The emulator did not save the game layer " + snapshot);
-            }
-            // No run uses the AVD (awaitIdle), so the game's older layers go now; all but the one this boot started
-            // from, which the emulator holds open: it goes at the next save, which starts from this one.
-            List<String> dropped = kept.stream().filter(older -> older != version)
-                    .map(older -> gameSnapshot(packageName, older)).filter(older -> !older.equals(base))
-                    .filter(older -> host.delete(tools.grpcPort(), older)).toList();
-            Diag.log("[Reference] saved " + snapshot + " on " + recipe.avdName()
-                    + (dropped.isEmpty() ? "" : ", deleted " + String.join(", ", dropped)));
-            return new Saved(snapshot, version, dropped);
-        } finally {
-            ReferenceBuild.kill(tools, host, started);
         }
     }
 

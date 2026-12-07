@@ -14,6 +14,13 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **The reference AVD held writable for as long as its caller needs** (2026-12-07, plan
+  `2026-12-07-game-setup-layer.md` phase 3): `emulator.reference.WritableSession` boots the AVD writable once no copy
+  of it runs, holds the AVD's write lock until it is closed (by the thread that opened it), gives the device and a
+  package's version code, and saves a game layer with its `LayerRecord` beside it when the device is still the
+  reference. `Layers.game` is now an install on such a session, saved with a bare record; a refused open says "try
+  again" rather than "install again".
+
 - **A game layer says what set it up** (2026-12-07, plan `2026-12-07-game-setup-layer.md` phase 2):
   `emulator.reference.LayerRecord`, kept as `setup.properties` in the layer's snapshot folder of the reference AVD,
   names the bot that set the game up, its folder, the setup's fingerprint and when; a layer may be marked stale (the
