@@ -10,6 +10,7 @@ import com.botmaker.shared.emulator.EmulatorInstance;
 import com.botmaker.shared.emulator.EmulatorInstances;
 import com.botmaker.shared.emulator.EmulatorProbe;
 import com.botmaker.shared.emulator.EmulatorReadiness;
+import com.botmaker.shared.emulator.reference.Layers;
 import com.botmaker.shared.game.SteamLibraryScanner;
 
 import java.nio.file.Files;
@@ -200,6 +201,11 @@ public record GameReadiness(State state, String reason) {
     private static GameReadiness emulatorApp(LaunchSpec spec) {
         Optional<EmulatorInstance> instance = EmulatorInstances.forApp(spec.emulatorInstance());
         if (instance.isEmpty()) return unknown();
+        // A copy of a reference plays the game from its layer, which the start boots: a running copy may not hold it.
+        if (Layers.referenceOf(instance.get()).flatMap(recipe -> Layers.newestGame(recipe, spec.emulatorPackage()))
+                .isPresent()) {
+            return ready();
+        }
         if (EmulatorReadiness.isReady(instance.get())) {
             try (AdbDevice device = AdbDevice.connect(instance.get().adb())) {
                 // Every package, system ones too: a bot may play the emulator's own Settings (2026-11-25).
