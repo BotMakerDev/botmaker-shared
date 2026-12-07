@@ -63,6 +63,15 @@ class ReferenceBuildTest {
                 + "x86_64 Atom System Image\n", PACKAGE));
     }
 
+    /** A quiet read is the one-minute load and the count of apps that stopped answering; anything else is no read. */
+    @Test
+    void aQuietReadIsTheLoadAndTheAnrCount() {
+        assertEquals(Optional.of(new ReferenceBuild.Quiet(1.25, 3)),
+                ReferenceBuild.Quiet.parse("1.25 2.04 3.19 2/1234 5678\n3\n"));
+        assertEquals(Optional.empty(), ReferenceBuild.Quiet.parse("1.25 2.04 3.19 2/1234 5678\n"));
+        assertEquals(Optional.empty(), ReferenceBuild.Quiet.parse("cat: /proc/loadavg: denied\nx\n"));
+    }
+
     @Test
     void buildsInOrderAndSavesTheSnapshot() {
         FakeHost host = new FakeHost(true, 14, readBack(false));
@@ -74,9 +83,11 @@ class ReferenceBuildTest {
         assertInstanceOf(ReferenceBuild.Built.class, result);
         assertEquals(List.of(BuildStep.INSTALL_IMAGE, BuildStep.CREATE_AVD,
                 BuildStep.COLD_BOOT, BuildStep.APPLY_SETTINGS, BuildStep.FIRST_RUN, BuildStep.UPDATE_PLAY,
-                BuildStep.READ_BACK,
+                BuildStep.READ_BACK, BuildStep.QUIET_DOWN,
                 BuildStep.SAVE_SNAPSHOT, BuildStep.WRITE_FINGERPRINT), steps);
         assertTrue(host.ran("avdmanager create avd -n BotMaker_android-34_v1 -k " + PACKAGE));
+        assertTrue(host.ran("cmd package bg-dexopt-job"), "every app compiled before the snapshot");
+        assertTrue(host.ran("pm disable-user --user 0 com.google.android.gm"), "Google's idle apps off in the snapshot");
         assertEquals(List.of("no\n"), host.inputs.entrySet().stream()
                 .filter(e -> e.getKey().contains("avdmanager create avd")).map(Map.Entry::getValue).toList(),
                 "avdmanager's custom hardware profile question is answered no");
@@ -155,7 +166,7 @@ class ReferenceBuildTest {
         assertInstanceOf(ReferenceBuild.Built.class, result);
         assertEquals(2, host.reads);
         assertEquals(2, steps.stream().filter(BuildStep.APPLY_SETTINGS::equals).count());
-        assertEquals(1, host.commands.stream().filter(c -> c.contains("pm disable-user")).count(),
+        assertEquals(1, host.commands.stream().filter(c -> c.contains("pm disable-user") && c.contains("com.android.vending")).count(),
                 "Play is updated and disabled once");
     }
 

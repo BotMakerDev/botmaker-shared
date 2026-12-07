@@ -9,6 +9,7 @@ import com.botmaker.shared.emulator.AndroidSdk;
 import com.botmaker.shared.emulator.CpuAbi;
 import com.botmaker.shared.emulator.EmulatorGrpc;
 import com.botmaker.shared.emulator.NoSwap;
+import com.botmaker.shared.emulator.QuietRun;
 import com.botmaker.shared.emulator.EmulatorGrpc.SnapshotState;
 import com.botmaker.shared.emulator.EmulatorInstall;
 import com.botmaker.shared.emulator.reference.DeviceSetting.Key;
@@ -77,6 +78,15 @@ public final class ReferenceBuild {
      * {@code accelerometer_rotation} after it was written (seen on android-34, 2026-12-06), never on a later boot.
      */
     private static final Duration SETTLE = Duration.ofSeconds(15);
+    /** How long compiling every app may take: minutes on a fresh image. */
+    private static final Duration DEXOPT = Duration.ofMinutes(20);
+    /** How long a device must stay quiet before its snapshot is saved, and how often it is read meanwhile. */
+    static final Duration QUIET_FOR = Duration.ofSeconds(60);
+    static final Duration QUIET_POLL = Duration.ofSeconds(10);
+    /** The longest wait for a device to quiet: one that never does is saved as it is. */
+    static final Duration QUIET_LONGEST = Duration.ofMinutes(10);
+    /** A one-minute load average under this is quiet: the guest's 4 cores mostly idle. */
+    static final double QUIET_LOAD = 2.0;
 
     /**
      * Three recipe settings Android derives from state of its own, so writing them does nothing: each is set by its own
@@ -513,12 +523,60 @@ public final class ReferenceBuild {
             }
         }
 
+        progress.accept(BuildStep.QUIET_DOWN);
+        quietDown(tools, host);
+
         progress.accept(BuildStep.SAVE_SNAPSHOT);
         if (!host.save(tools.grpcPort(), SNAPSHOT)) return new Failed("The emulator did not save the snapshot");
 
         progress.accept(BuildStep.WRITE_FINGERPRINT);
         host.write(avd.resolve(FINGERPRINT_FILE), fingerprint.toJson());
         return new Built(fingerprint);
+    }
+
+    /**
+     * The device's first-boot work done before the snapshot holds it (2026-12-07, the user's call): the snapshot is the
+     * RAM of that moment, and every copy resumed it. Saved one minute after a cold boot, it held Play services' setup,
+     * apps still compiling and a System UI that had just stopped answering, so each copy started in that storm and
+     * Android said "System UI isn't responding". Google's idle apps are turned off ({@link QuietRun#calmCommands}),
+     * every app is compiled now ({@code cmd package bg-dexopt-job}, the job Android otherwise runs later while idle),
+     * and the device is waited on until its load is low and no app stopped answering for {@link #QUIET_FOR}, at most
+     * {@link #QUIET_LONGEST}; then any dialog is closed. A device that never quiets is saved as it is, as before.
+     */
+    private static void quietDown(Tools tools, Host host) throws IOException, InterruptedException {
+        for (String command : QuietRun.calmCommands()) host.run(SHORT, shell(tools, command));
+        host.run(DEXOPT, shell(tools, "cmd package bg-dexopt-job"));
+        int anrs = -1;
+        Duration quiet = Duration.ZERO;
+        for (Duration waited = Duration.ZERO; waited.compareTo(QUIET_LONGEST) < 0 && quiet.compareTo(QUIET_FOR) < 0;
+                waited = waited.plus(QUIET_POLL)) {
+            Spawn.Completed read = host.run(SHORT, shell(tools,
+                    "cat /proc/loadavg; logcat -d -b events | grep -c am_anr"));
+            Optional<Quiet> now = read == null || !read.ok() ? Optional.empty() : Quiet.parse(read.output());
+            boolean calm = now.isPresent() && now.get().load() < QUIET_LOAD && now.get().anrs() == anrs;
+            quiet = calm ? quiet.plus(QUIET_POLL) : Duration.ZERO;
+            anrs = now.map(Quiet::anrs).orElse(-1);
+            if (quiet.compareTo(QUIET_FOR) < 0) host.pause(QUIET_POLL);
+        }
+        for (String command : List.of("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS",
+                "input keyevent KEYCODE_HOME")) {
+            host.run(SHORT, shell(tools, command));
+        }
+    }
+
+    /** One read of the device while it quiets: its one-minute load and how many times an app stopped answering. */
+    record Quiet(double load, int anrs) {
+        /** {@code cat /proc/loadavg} then a count, each on its line; empty when either is missing. */
+        static Optional<Quiet> parse(String output) {
+            String[] lines = output.strip().split("\\R");
+            if (lines.length < 2) return Optional.empty();
+            try {
+                return Optional.of(new Quiet(Double.parseDouble(lines[0].strip().split("\\s+")[0]),
+                        Integer.parseInt(lines[lines.length - 1].strip())));
+            } catch (NumberFormatException e) {
+                return Optional.empty();
+            }
+        }
     }
 
     /**

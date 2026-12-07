@@ -15,6 +15,7 @@ public enum BuildStep {
     FIRST_RUN("first-run", "Closing first-run prompts"),
     UPDATE_PLAY("update-play", "Updating Google Play"),
     READ_BACK("read-back", "Reading every value back"),
+    QUIET_DOWN("quiet-down", "Letting the device finish its first-boot work"),
     SAVE_SNAPSHOT("save-snapshot", "Saving the reference snapshot"),
     WRITE_FINGERPRINT("write-fingerprint", "Keeping what the snapshot holds"),
     UNKNOWN("unknown", "Unknown step");

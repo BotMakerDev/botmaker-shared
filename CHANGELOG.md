@@ -14,6 +14,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **The reference snapshot is saved once the device has quieted down** (2026-12-07): a new build step,
+  `QUIET_DOWN`, runs before the snapshot. It turns the idle apps off, finishes dexopt with
+  `cmd package bg-dexopt-job`, and waits until the guest's load stays under 2 with no new ANR for 60 s (at most
+  10 min). Then it closes any system dialog and goes Home. A snapshot taken during the first-boot storm made
+  every copy resume into "System UI isn't responding".
 - **An emulator's memory is never swapped out on Linux** (2026-12-07): `NoSwap` starts each emulator (reference
   boots, builds and layers, and `EmulatorLauncher`'s) in a systemd user scope with `MemorySwapMax=0`, so the kernel
   takes memory from other programs first. A guest half in the host's swap froze for seconds at a time and Android said
