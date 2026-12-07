@@ -95,6 +95,7 @@ public final class EmulatorAppLauncher {
                 report(progress, "Opening " + page + " on " + live.name() + "…");
                 Diag.log("[Target] emu-app: opening " + page + " of " + packageName + " on " + instance);
                 QuietRun.calm(device);
+                QuietRun.grantRequested(device, packageName);
                 return startPageOverAdb(AppDevice.of(device), packageName, parsed.get(), live.name());
             });
         }
@@ -106,6 +107,8 @@ public final class EmulatorAppLauncher {
             report(progress, "Starting " + packageName + " on " + live.name() + "…");
             Diag.log("[Target] emu-app: starting " + packageName + " on " + instance);
             QuietRun.calm(device);
+            // As a run does: the game started to map shows what a run will see, not a permission prompt.
+            QuietRun.grantRequested(device, packageName);
             return startOverAdb(AppDevice.of(device), packageName, live.name());
         });
     }

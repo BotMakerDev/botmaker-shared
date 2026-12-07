@@ -14,6 +14,9 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A game started to map shows what a run sees** (2026-12-07): `EmulatorAppLauncher` grants the game's requested
+  permissions before it starts, as a run does, and `QuietRun.calm` marks Android's "Viewing full screen" banner seen.
+  A fresh read-only copy of a reference showed both over the game's first frame.
 - **Review fixes to the reference copy's start** (2026-12-07): a copy started from its row takes the temp folder of
   the port its command names, and only while that port is free (all of them shared `emulator-tmp/0`, so a second
   start emptied a live copy's files); a folder that cannot be emptied is logged. A running copy is restarted on its

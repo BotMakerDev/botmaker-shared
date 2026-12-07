@@ -56,7 +56,10 @@ public final class QuietRun {
             "settings delete secure assistant",
             "settings delete secure voice_interaction_service",
             "settings put global heads_up_notifications_enabled 0",
-            "settings put secure autofill_service null");
+            "settings put secure autofill_service null",
+            // Android's "Viewing full screen" banner, shown over a game's first full-screen frame on every read-only
+            // copy of a reference (2026-12-07): marked seen for every app.
+            "settings put secure immersive_mode_confirmations confirmed");
 
     /** Turns Do Not Disturb on and answers what it was. */
     public static Was start(AdbDevice device) {

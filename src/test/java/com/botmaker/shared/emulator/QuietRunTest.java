@@ -31,7 +31,8 @@ class QuietRunTest {
                 "settings delete secure assistant",
                 "settings delete secure voice_interaction_service",
                 "settings put global heads_up_notifications_enabled 0",
-                "settings put secure autofill_service null"), QuietRun.CALM);
+                "settings put secure autofill_service null",
+                "settings put secure immersive_mode_confirmations confirmed"), QuietRun.CALM);
     }
 
     /** Only the permissions not granted yet are granted, each once (Android 13's dumpsys package). */
