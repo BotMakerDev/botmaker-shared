@@ -14,6 +14,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **An app starts by its launcher activity, monkey last** (2026-12-07): `AdbDevice.startApp(shell, pkg)` starts the
+  activity `cmd package resolve-activity` names, as the launcher's icon does, and runs `monkey` only when nothing
+  resolves; `bringToFront` and the launcher's ADB step go through it, and the instance `startApp(String)` is gone.
+  Monkey turned Android's auto-rotate back on as it started a game, so a reference device's game layer was refused
+  as drifted (`system/accelerometer_rotation is 1, the reference wants 0`).
 - **An emulator's processors** (2026-12-07): `EmulatorInstall.abis(instance)` reads the processors a running
   instance runs apps for, best first (`ro.product.cpu.abilist`).
 - **A failed setup is tried again after a change** (2026-12-07, plan `2026-12-07-game-setup-layer.md` phase 5):

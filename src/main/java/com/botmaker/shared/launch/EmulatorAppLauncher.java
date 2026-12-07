@@ -195,12 +195,9 @@ public final class EmulatorAppLauncher {
     }
 
     /**
-     * The ADB rung, used as-is by every console-tool emulator and as Waydroid's fallback: {@code monkey}
-     * first, then the explicitly resolved component.
-     *
-     * <p>The second try exists because monkey matches a launcher intent and some apps don't publish one the
-     * way it expects — {@code cmd package resolve-activity} asks the package manager the same question
-     * directly, and {@code am start -n} then names the component instead of hoping.
+     * The ADB rung, used as-is by every console-tool emulator and as Waydroid's fallback: the launcher activity
+     * the package manager resolves, else {@code monkey} ({@link AdbDevice#startApp}, which says why monkey comes
+     * last).
      *
      * <p>Before either, the package manager's list says whether the app is there at all: an app missing from an
      * instance is the commonest reason nothing starts, and the user's remedy is an install, not a package name.
@@ -212,15 +209,7 @@ public final class EmulatorAppLauncher {
             return Outcome.failed(pkg + " isn't installed on " + instance + ". Install it from the game's "
                     + "Install… button, then launch again.");
         }
-        if (AdbDevice.startedApp(device.shell("monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1"))) {
-            return awaitForeground(device, pkg, instance);
-        }
-        String component = resolveLauncherComponent(device, pkg);
-        if (component != null) {
-            Diag.log("[Target] emu-app: monkey declined, starting " + component + " directly");
-            device.shell(AdbDevice.startComponent(component));
-            return awaitForeground(device, pkg, instance);
-        }
+        if (AdbDevice.startApp(device::shell, pkg)) return awaitForeground(device, pkg, instance);
         return Outcome.failed("Android refused to start " + pkg + " on " + instance
                 + " — no launcher activity answered, and the package manager couldn't resolve one either. "
                 + "Check the package name.");
@@ -253,17 +242,6 @@ public final class EmulatorAppLauncher {
     static Boolean installed(String pmList, String pkg) {
         if (pmList == null || !pmList.contains("package:")) return null;
         return pmList.lines().map(String::strip).anyMatch(line -> line.equals("package:" + pkg));
-    }
-
-    /** {@code <pkg>/<activity>} for the app's launcher activity, or {@code null} when nothing resolves. */
-    private static String resolveLauncherComponent(AppDevice device, String packageName) {
-        try {
-            return AdbDevice.launcherComponent(device.shell(AdbDevice.RESOLVE_LAUNCHER + packageName.trim()),
-                    packageName).orElse(null);
-        } catch (Exception e) {
-            Diag.log("[Target] emu-app: resolve-activity failed for " + packageName + ": " + e.getMessage());
-        }
-        return null;
     }
 
     /**

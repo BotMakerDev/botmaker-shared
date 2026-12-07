@@ -28,6 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -395,19 +396,23 @@ public final class AdbDevice implements AutoCloseable {
     }
 
     /**
-     * Launches an installed app by package via the monkey launcher-intent trick, returning what monkey said.
+     * Starts {@code packageName}, or brings its running task back in front, through {@code shell}: the launcher
+     * activity the package manager resolves, started as the launcher's icon does; monkey's launcher intent only when
+     * nothing resolves. Whether either was asked; whether the app is in front is the caller's to look.
      *
-     * <p>The output is returned rather than discarded because monkey <em>reports</em> its failures on stdout
-     * with a zero exit: a package with no launcher activity (or none installed at all) prints "No activities
-     * found to run", which used to be indistinguishable from a successful start. {@link #startedApp} is the
-     * reading of it; callers that only want the verdict should use that.
+     * <p>Monkey comes last because it turns Android's auto-rotate back on as it starts ({@code accelerometer_rotation}
+     * 1, the device-state rotation lock unlocked), which a reference device pins off: a game layer saved after a
+     * monkey start was refused as drifted (2026-12-07). {@code am start} changes no setting.
      */
-    public String startApp(String packageName) {
-        return shell("monkey -p " + packageName + " -c android.intent.category.LAUNCHER 1");
+    public static boolean startApp(Function<String, String> shell, String packageName) {
+        String pkg = packageName.trim();
+        Optional<String> component = launcherComponent(shell.apply(RESOLVE_LAUNCHER + pkg), pkg);
+        if (component.isPresent() && !AndroidPage.refused(shell.apply(startComponent(component.get())))) return true;
+        return startedApp(shell.apply("monkey -p " + pkg + " -c android.intent.category.LAUNCHER 1"));
     }
 
     /**
-     * Whether {@link #startApp}'s output reports an actual launch: monkey's "Events injected: N" with N above
+     * Whether monkey's output reports an actual launch: its "Events injected: N" with N above
      * zero, which it prints on stdout only after it ran. Its failures go to stderr, which the shell here does not
      * return, so a list of failure phrases never saw them: on Waydroid monkey stops with "SYS_KEYS has no physical
      * keys" before injecting anything, its stdout only the echo of its arguments, and that read as a start — the
@@ -421,17 +426,9 @@ public final class AdbDevice implements AutoCloseable {
 
     private static final Pattern EVENTS_INJECTED = Pattern.compile("(?i)events injected:\\s*(\\d+)");
 
-    /**
-     * Starts {@code packageName}, or brings its running task back in front: monkey's launcher intent, then, when
-     * monkey declines (LDPlayer's Android 14, Waydroid), the launcher activity the package manager resolves. Whether
-     * either was asked; whether the app is in front is the caller's to look.
-     */
+    /** {@link #startApp(Function, String)} on this device. */
     public boolean bringToFront(String packageName) {
-        String pkg = packageName.trim();
-        if (startedApp(startApp(pkg))) return true;
-        Optional<String> component = launcherComponent(shell(RESOLVE_LAUNCHER + pkg), pkg);
-        component.ifPresent(found -> shell(startComponent(found)));
-        return component.isPresent();
+        return startApp(this::shell, packageName);
     }
 
     /**

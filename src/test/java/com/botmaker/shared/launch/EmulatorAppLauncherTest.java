@@ -61,14 +61,42 @@ class EmulatorAppLauncherTest {
     }
 
     @Test
-    void anInstalledAppIsStartedAndSeenInFront() {
-        Fake device = new Fake(packages("package:com.android.settings\npackage:" + PKG + "\n", STARTED), PKG);
+    void anInstalledAppIsStartedByItsLauncherActivityNeverByMonkey() {
+        String component = PKG + "/com.joybox.overseas.activity.SdkFirstActivity";
+        Fake device = new Fake(command -> command.equals("pm list packages") ? "package:" + PKG
+                : command.startsWith("cmd package resolve-activity") ? "priority=0 preferredOrder=0\n" + component
+                : command.startsWith("monkey ") ? STARTED : "", PKG);
 
         EmulatorAppLauncher.Outcome outcome = EmulatorAppLauncher.startOverAdb(device, " " + PKG + " ", "MEmu");
 
         assertTrue(outcome.ok());
         assertEquals("Started " + PKG + " on MEmu.", outcome.message());
-        assertEquals("monkey -p " + PKG + " -c android.intent.category.LAUNCHER 1", device.asked().get(1));
+        // monkey turns Android's auto-rotate back on, which a reference device pins off (2026-12-07)
+        assertTrue(device.asked().stream().noneMatch(command -> command.startsWith("monkey ")), device.asked().toString());
+        assertTrue(device.asked().contains("am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "
+                + component), device.asked().toString());
+    }
+
+    @Test
+    void monkeyStartsAnAppWhoseResolvedActivityAndroidRefuses() {
+        String component = PKG + "/.Gone";
+        Fake device = new Fake(command -> command.equals("pm list packages") ? "package:" + PKG
+                : command.startsWith("cmd package resolve-activity") ? component
+                : command.startsWith("am start") ? "Error type 3\nError: Activity class {" + component + "} does not exist."
+                : command.startsWith("monkey ") ? STARTED : "", PKG);
+
+        assertTrue(EmulatorAppLauncher.startOverAdb(device, PKG, "MEmu").ok());
+        assertTrue(device.asked().contains("monkey -p " + PKG + " -c android.intent.category.LAUNCHER 1"));
+    }
+
+    @Test
+    void monkeyStartsAnAppOnlyWhenNoLauncherActivityResolves() {
+        Fake device = new Fake(packages("package:com.android.settings\npackage:" + PKG + "\n", STARTED), PKG);
+
+        EmulatorAppLauncher.Outcome outcome = EmulatorAppLauncher.startOverAdb(device, PKG, "MEmu");
+
+        assertTrue(outcome.ok());
+        assertTrue(device.asked().contains("monkey -p " + PKG + " -c android.intent.category.LAUNCHER 1"));
     }
 
     @Test
