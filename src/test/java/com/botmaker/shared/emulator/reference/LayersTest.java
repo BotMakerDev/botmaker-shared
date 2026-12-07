@@ -31,7 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LayersTest {
 
-    private static final ReferenceDevice RECIPE = ReferenceDevices.ANDROID_34_V1.recipe();
+    /** The Play {@link ReferenceBuildTest#readBack} reads back, so a layer's check finds the device unchanged. */
+    private static final ReferenceDevice RECIPE = ReferenceBuildTest.laterPlay(ReferenceDevices.ANDROID_34_V1.recipe());
     private static final Path SDK = Path.of("/sdk");
     private static final Path EMULATOR = Path.of("/cache/emulator/16740729/emulator/emulator");
     private static final Path ADB = Path.of("/sdk/platform-tools/adb");
