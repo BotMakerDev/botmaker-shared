@@ -123,7 +123,7 @@ public final class ApkDownload {
         for (String arch : archs(abis)) {
             Path out;
             try {
-                out = Files.createTempDirectory("botmaker-apkeep-");
+                out = UserDirs.workFolder("apkeep-");
             } catch (IOException e) {
                 return Result.failed("Couldn't make a folder to download into: " + e.getMessage());
             }

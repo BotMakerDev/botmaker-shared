@@ -6,6 +6,7 @@ package com.botmaker.shared.emulator;
 import com.botmaker.shared.Diag;
 import com.botmaker.shared.Spawn;
 import com.botmaker.shared.tools.ManagedTools;
+import com.botmaker.shared.tools.UserDirs;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -91,7 +92,7 @@ public final class PlayDownload {
         for (String arch : archs(abis)) {
             Path out;
             try {
-                out = Files.createTempDirectory("botmaker-goopdl-");
+                out = UserDirs.workFolder("goopdl-");
             } catch (IOException e) {
                 return new Tried(ApkDownload.Result.failed("Couldn't make a folder to download into: "
                         + e.getMessage()), false);

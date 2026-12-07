@@ -3,6 +3,8 @@
 
 package com.botmaker.shared.emulator;
 
+import com.botmaker.shared.tools.UserDirs;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -72,7 +74,7 @@ public record ApkFile(String packageName, String label, List<Path> apks, List<Ob
     }
 
     private static ApkFile openArchive(Path file) throws IOException {
-        Path folder = Files.createTempDirectory("botmaker-apk-");
+        Path folder = UserDirs.workFolder("apk-");
         try (ZipFile zip = new ZipFile(file.toFile())) {
             List<Path> apks = new ArrayList<>();
             List<Obb> obbs = new ArrayList<>();

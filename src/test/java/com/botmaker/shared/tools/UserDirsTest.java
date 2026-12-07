@@ -5,13 +5,16 @@ package com.botmaker.shared.tools;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The per-OS directory layouts, asserted for all three platforms from whichever one the build runs on —
@@ -100,5 +103,16 @@ class UserDirsTest {
         assertEquals(Path.of("/tmp/cfg"), UserDirs.config());
         assertEquals(Path.of("/tmp/cache"), UserDirs.cache());
         assertEquals(Path.of("/tmp/data"), UserDirs.data());
+    }
+
+    /** A job's large files go below the cache, never the system temp folder, which may be memory. */
+    @Test
+    void aWorkFolderIsANewFolderBelowTheCache(@TempDir Path dir) throws Exception {
+        System.setProperty(UserDirs.CACHE_PROPERTY, dir.toString());
+        Path one = UserDirs.workFolder("goopdl-");
+        Path two = UserDirs.workFolder("goopdl-");
+        assertEquals(dir.resolve("work"), one.getParent());
+        assertTrue(Files.isDirectory(one) && one.getFileName().toString().startsWith("goopdl-"));
+        assertNotEquals(one, two);
     }
 }

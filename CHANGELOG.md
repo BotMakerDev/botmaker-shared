@@ -14,6 +14,9 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A game's download goes below the cache, never the system temp folder** (2026-12-07): goopdl's and apkeep's
+  downloads and an unpacked `.xapk` are made in `UserDirs.workFolder`, `<cache>/work/`. `/tmp` is a tmpfs on Fedora,
+  memory, and a Google Play download of several GB went there.
 - **A goopdl venv whose Python is gone is made again** (2026-12-07): `ManagedTools.goopdlInstalled` also needs the
   venv's own `python` to resolve. mise had removed the Python 3.12 the venv linked to, and the Google sign-in failed
   with `Cannot run program …/goopdl-1.3.1/bin/python` instead of reinstalling.

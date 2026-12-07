@@ -3,6 +3,8 @@
 
 package com.botmaker.shared.tools;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.function.UnaryOperator;
@@ -65,6 +67,15 @@ public final class UserDirs {
         return override != null ? override
                 : cache(System.getProperty("os.name", ""), System::getenv,
                         System.getProperty("user.home", "."));
+    }
+
+    /**
+     * A new empty folder below {@link #cache()}'s {@code work}, for a job's large files (a game's download, an
+     * {@code .xapk} unpacked); its caller deletes it. Never the system temp folder, which may be memory: a game of
+     * a few GB filled a {@code /tmp} tmpfs (2026-12-07).
+     */
+    public static Path workFolder(String prefix) throws IOException {
+        return Files.createTempDirectory(Files.createDirectories(cache().resolve("work")), prefix);
     }
 
     /**
