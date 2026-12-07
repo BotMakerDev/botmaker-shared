@@ -94,7 +94,7 @@ public final class EmulatorAppLauncher {
             return withReadyEmulator(instance, packageName, progress, (device, live) -> {
                 report(progress, "Opening " + page + " on " + live.name() + "…");
                 Diag.log("[Target] emu-app: opening " + page + " of " + packageName + " on " + instance);
-                QuietRun.calm(device);
+                QuietRun.calm(device, packageName);
                 QuietRun.grantRequested(device, packageName);
                 return startPageOverAdb(AppDevice.of(device), packageName, parsed.get(), live.name());
             });
@@ -106,7 +106,7 @@ public final class EmulatorAppLauncher {
         return withReadyEmulator(instance, packageName, progress, (device, live) -> {
             report(progress, "Starting " + packageName + " on " + live.name() + "…");
             Diag.log("[Target] emu-app: starting " + packageName + " on " + instance);
-            QuietRun.calm(device);
+            QuietRun.calm(device, packageName);
             // As a run does: the game started to map shows what a run will see, not a permission prompt.
             QuietRun.grantRequested(device, packageName);
             return startOverAdb(AppDevice.of(device), packageName, live.name());
@@ -168,7 +168,7 @@ public final class EmulatorAppLauncher {
         if (awaitActiveApp(packageName, budget)) {
             // Waydroid's own answer, and the one that needs no ADB — so it still works when the in-guest
             // trust prompt has blocked every query. If it says the app is the active surface, it is.
-            calm(instance);
+            calm(instance, packageName);
             return Outcome.ok("Started " + packageName + " in Waydroid.");
         }
         Optional<EmulatorInstance> ready = EmulatorReadiness.awaitReady(instance, instance.platformId().bootTimeout());
@@ -180,7 +180,7 @@ public final class EmulatorAppLauncher {
         }
         EmulatorInstance live = ready.get();
         try (AdbDevice device = connect(live)) {
-            QuietRun.calm(device);
+            QuietRun.calm(device, packageName);
             if (reachedForeground(AppDevice.of(device), packageName)) {
                 return Outcome.ok("Started " + packageName + " in Waydroid.");
             }
@@ -567,9 +567,9 @@ public final class EmulatorAppLauncher {
     }
 
     /** {@link QuietRun#calm} when ADB answers; a Waydroid whose trust prompt blocks it is left as it is. */
-    private static void calm(EmulatorInstance instance) {
+    private static void calm(EmulatorInstance instance, String packageName) {
         try (AdbDevice device = connect(instance)) {
-            QuietRun.calm(device);
+            QuietRun.calm(device, packageName);
         } catch (Exception e) {
             Diag.log("[Target] emu-app: popups left on, ADB did not answer: " + e.getMessage());
         }

@@ -14,6 +14,10 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **Google's idle apps are off on an emulator BotMaker drives** (2026-12-07): Messages, Digital Wellbeing, Gmail,
+  Android System Intelligence, YouTube Music, Maps, Drive, Photos and Calendar, which started and synced on every boot
+  of a reference copy until its 2 GB guest swapped and System UI stopped answering. `QuietRun.calm` takes the app the
+  run starts: when the bot drives one of them, that one is turned on instead.
 - **An app starts by its launcher activity, monkey last** (2026-12-07): `AdbDevice.startApp(shell, pkg)` starts the
   activity `cmd package resolve-activity` names, as the launcher's icon does, and runs `monkey` only when nothing
   resolves; `bringToFront` and the launcher's ADB step go through it, and the instance `startApp(String)` is gone.
