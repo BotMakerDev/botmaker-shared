@@ -552,7 +552,8 @@ public final class ReferenceBuild {
                 waited = waited.plus(QUIET_POLL)) {
             Spawn.Completed read = host.run(SHORT, shell(tools,
                     "cat /proc/loadavg; logcat -d -b events | grep -c am_anr"));
-            Optional<Quiet> now = read == null || !read.ok() ? Optional.empty() : Quiet.parse(read.output());
+            // Read whatever the exit: grep -c exits 1 on a count of 0, the calm answer; parse refuses anything else.
+            Optional<Quiet> now = read == null ? Optional.empty() : Quiet.parse(read.output());
             boolean calm = now.isPresent() && now.get().load() < QUIET_LOAD && now.get().anrs() == anrs;
             quiet = calm ? quiet.plus(QUIET_POLL) : Duration.ZERO;
             anrs = now.map(Quiet::anrs).orElse(-1);

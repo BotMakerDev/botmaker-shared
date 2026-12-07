@@ -72,6 +72,19 @@ class ReferenceBuildTest {
         assertEquals(Optional.empty(), ReferenceBuild.Quiet.parse("cat: /proc/loadavg: denied\nx\n"));
     }
 
+    /** A calm device with no ANR is seen as calm though grep -c exits 1 on a count of 0: the save waits a minute. */
+    @Test
+    void aCalmDeviceIsSavedAfterAMinuteNotTen() {
+        FakeHost host = new FakeHost(true, 14, readBack(false));
+
+        ReferenceBuild.Result result = ReferenceBuild.build(RECIPE, CpuAbi.X86_64, PcSettings.defaults(), step -> {},
+                tools(), host);
+
+        assertInstanceOf(ReferenceBuild.Built.class, result);
+        long polls = host.commands.stream().filter(c -> c.contains("/proc/loadavg")).count();
+        assertTrue(polls <= 8, "polled " + polls + " times");
+    }
+
     @Test
     void buildsInOrderAndSavesTheSnapshot() {
         FakeHost host = new FakeHost(true, 14, readBack(false));
@@ -419,6 +432,9 @@ class ReferenceBuildTest {
             } else if (line.contains("pm disable-user --user 0 com.android.vending")) playDisabled = disableSticks;
             else if (line.contains("pm list packages -d com.android.vending") && playDisabled) {
                 out = "package:com.android.vending";
+            } else if (line.contains("/proc/loadavg")) {
+                // A calm device: grep -c counts no ANR, prints 0 and exits 1, as the real one does.
+                return new Spawn.Completed(1, "0.10 0.20 0.30 1/100 200\n0\n");
             }
             return new Spawn.Completed(0, out);
         }
