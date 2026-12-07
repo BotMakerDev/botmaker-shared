@@ -112,6 +112,7 @@ public final class PlayDownload {
                     } catch (IOException e) {
                         // What this processor got isn't an app: the next one may be.
                         failure = e.getMessage();
+                        Diag.log("[Apk] " + packageName + " for " + arch + " not kept: " + failure);
                         continue;
                     }
                 }
