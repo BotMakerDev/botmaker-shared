@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -31,6 +32,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 
 /**
  * Boots a run's device: a read-only copy of a reference's snapshot, or of a layer saved over it ({@link Layers}), on a
@@ -169,7 +171,7 @@ public final class ReferenceBoot {
             } finally {
                 AVD.readLock().unlock();
             }
-            Host.REAL.start(command, tools.get().env());
+            Host.REAL.start(command, startEnv(tools.get(), command, AvdPlatform::portFree));
             return true;
         } catch (IOException e) {
             failed(progress, "The reference device did not start: " + e.getMessage());
@@ -178,6 +180,22 @@ public final class ReferenceBoot {
             Thread.currentThread().interrupt();
             failed(progress, "The reference device's start was stopped");
             return false;
+        }
+    }
+
+    /**
+     * The environment {@link #launch} starts {@code command} with: the temp folder of the console port it names, only
+     * while that port is {@code free}, since the start empties the folder; with no port or a taken one, none, and the
+     * emulator keeps its own default rather than wipe another copy's files. Pure but for {@code free}.
+     */
+    static Map<String, String> startEnv(Tools tools, List<String> command, IntPredicate free) {
+        int at = command.indexOf("-port");
+        if (at < 0 || at + 1 >= command.size()) return tools.env();
+        try {
+            int port = Integer.parseInt(command.get(at + 1));
+            return port > 0 && free.test(port) ? tools.onPort(port).env() : tools.env();
+        } catch (NumberFormatException notAPort) {
+            return tools.env();
         }
     }
 

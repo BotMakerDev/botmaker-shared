@@ -9,10 +9,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -114,5 +118,19 @@ class UserDirsTest {
         assertEquals(dir.resolve("work"), one.getParent());
         assertTrue(Files.isDirectory(one) && one.getFileName().toString().startsWith("goopdl-"));
         assertNotEquals(one, two);
+    }
+
+    /** No reboot empties the cache: a work folder a killed process left a day ago is swept, a fresh one kept. */
+    @Test
+    void aStaleWorkFolderIsSwept(@TempDir Path work) throws Exception {
+        Path stale = Files.createDirectories(work.resolve("goopdl-old"));
+        Files.writeString(stale.resolve("split.apk"), "x");
+        Files.setLastModifiedTime(stale, FileTime.from(Instant.now().minus(Duration.ofDays(2))));
+        Path fresh = Files.createDirectories(work.resolve("goopdl-new"));
+
+        UserDirs.sweep(work, Instant.now().minus(UserDirs.STALE_WORK));
+
+        assertFalse(Files.exists(stale));
+        assertTrue(Files.isDirectory(fresh));
     }
 }

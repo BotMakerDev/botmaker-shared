@@ -14,6 +14,7 @@ import com.botmaker.shared.emulator.EmulatorInstall;
 import com.botmaker.shared.emulator.EmulatorInstance;
 import com.botmaker.shared.emulator.EmulatorLiveness;
 import com.botmaker.shared.emulator.EmulatorState;
+import com.botmaker.shared.emulator.PlatformId;
 import com.botmaker.shared.emulator.PlayStoreSearch;
 import com.botmaker.shared.emulator.reference.ReferenceBoot.Fleet;
 import com.botmaker.shared.emulator.reference.ReferenceBuild.Host;
@@ -141,7 +142,8 @@ public final class Layers {
 
     /** The reference {@code instance} is a copy of, drawn as its AVD is; empty for any other device. */
     public static Optional<ReferenceDevice> referenceOf(EmulatorInstance instance) {
-        return instance == null ? Optional.empty() : ReferenceDevices.ofAvd(instance.name());
+        return instance == null || instance.platformId() != PlatformId.AVD ? Optional.empty()
+                : ReferenceDevices.ofAvd(instance.name());
     }
 
     /**

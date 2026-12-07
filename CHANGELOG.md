@@ -14,6 +14,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **Review fixes to the reference copy's start** (2026-12-07): a copy started from its row takes the temp folder of
+  the port its command names, and only while that port is free (all of them shared `emulator-tmp/0`, so a second
+  start emptied a live copy's files); a folder that cannot be emptied is logged. A running copy is restarted on its
+  game only when its package manager answered without the game and no one else holds it. `Layers.referenceOf` is an
+  AVD's only. `UserDirs.workFolder` sweeps work folders older than a day, which no reboot empties.
 - **A reference copy started for a game boots the game's layer** (2026-12-07): `EmulatorAppLauncher` starts a copy
   through `Layers.onGame`, its `-snapshot` the package's newest layer instead of the bare `reference`, and restarts a
   running copy that lacks the game (a copy is read-only, nothing is lost). Before, every copy booted `reference` and

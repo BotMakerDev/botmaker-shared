@@ -4,10 +4,15 @@
 package com.botmaker.shared.tools;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
 import java.util.Locale;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
 /**
  * <b>Where BotMaker keeps things on this machine</b> — two directories, and the distinction between them is
@@ -72,10 +77,30 @@ public final class UserDirs {
     /**
      * A new empty folder below {@link #cache()}'s {@code work}, for a job's large files (a game's download, an
      * {@code .xapk} unpacked); its caller deletes it. Never the system temp folder, which may be memory: a game of
-     * a few GB filled a {@code /tmp} tmpfs (2026-12-07).
+     * a few GB filled a {@code /tmp} tmpfs (2026-12-07). Unlike {@code /tmp} no reboot empties it, so a folder older
+     * than {@link #STALE_WORK} is a job a killed process left, deleted here.
      */
     public static Path workFolder(String prefix) throws IOException {
-        return Files.createTempDirectory(Files.createDirectories(cache().resolve("work")), prefix);
+        Path work = Files.createDirectories(cache().resolve("work"));
+        sweep(work, Instant.now().minus(STALE_WORK));
+        return Files.createTempDirectory(work, prefix);
+    }
+
+    /** How old a work folder is when no job can still use it. */
+    static final Duration STALE_WORK = Duration.ofDays(1);
+
+    /** Deletes each folder of {@code work} last changed before {@code before}; what cannot be deleted stays. */
+    static void sweep(Path work, Instant before) {
+        try (Stream<Path> folders = Files.list(work)) {
+            for (Path folder : folders.toList()) {
+                if (!Files.getLastModifiedTime(folder).toInstant().isBefore(before)) continue;
+                try (Stream<Path> tree = Files.walk(folder)) {
+                    for (Path each : tree.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(each);
+                }
+            }
+        } catch (IOException | UncheckedIOException leftover) {
+            // the next work folder sweeps again
+        }
     }
 
     /**

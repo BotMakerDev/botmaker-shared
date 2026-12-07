@@ -8,6 +8,7 @@ import com.botmaker.shared.emulator.CpuAbi;
 import com.botmaker.shared.emulator.EmulatorGrpc.SnapshotState;
 import com.botmaker.shared.emulator.EmulatorInstance;
 import com.botmaker.shared.emulator.EmulatorState;
+import com.botmaker.shared.emulator.reference.ReferenceBuild.Tools;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -293,6 +294,22 @@ class ReferenceBootTest {
                 "ANDROID_AVD_HOME", home.toString()), Map.of("ANDROID_HOME", env.get("ANDROID_HOME"),
                 "ANDROID_SDK_ROOT", env.get("ANDROID_SDK_ROOT"), "ANDROID_AVD_HOME", env.get("ANDROID_AVD_HOME")));
         assertTrue(env.get("ANDROID_TMP").endsWith("emulator-tmp/5554"), env.toString());
+    }
+
+    /**
+     * A copy started from its row gets the temp folder of the port its command names, only while that port is free:
+     * the start empties the folder, and a shared or taken one would be another copy's (2026-12-07 review).
+     */
+    @Test
+    void aRowStartTakesItsOwnPortsTempFolder() {
+        Tools tools = new Tools(SDK, null, null, EMULATOR, SDK, home, 0, 0);
+        List<String> command = List.of(EMULATOR.toString(), "-avd", "BotMaker_android-34_v1", "-port", "5556");
+
+        assertTrue(ReferenceBoot.startEnv(tools, command, port -> true).get("ANDROID_TMP")
+                .endsWith("emulator-tmp/5556"));
+        assertFalse(ReferenceBoot.startEnv(tools, command, port -> false).containsKey("ANDROID_TMP"));
+        assertFalse(ReferenceBoot.startEnv(tools, List.of(EMULATOR.toString()), port -> true)
+                .containsKey("ANDROID_TMP"));
     }
 
     /** A run dealt a game boots its layer, read-only like the reference; a layer this PC lacks is refused, not booted. */

@@ -3,6 +3,7 @@
 
 package com.botmaker.shared.emulator.reference;
 
+import com.botmaker.shared.Diag;
 import com.botmaker.shared.Spawn;
 import com.botmaker.shared.emulator.AndroidSdk;
 import com.botmaker.shared.emulator.CpuAbi;
@@ -173,9 +174,19 @@ public final class ReferenceBuild {
          * of memory behind (2026-12-07: 24 of them, 2.1 GB).
          */
         Map<String, String> env() {
-            return Map.of("ANDROID_HOME", sdk.toString(), "ANDROID_SDK_ROOT", sdk.toString(),
-                    "ANDROID_AVD_HOME", avdHome.toString(),
-                    TMP, UserDirs.cache().resolve("emulator-tmp").resolve(String.valueOf(port)).toString());
+            Map<String, String> env = new LinkedHashMap<>(Map.of("ANDROID_HOME", sdk.toString(),
+                    "ANDROID_SDK_ROOT", sdk.toString(), "ANDROID_AVD_HOME", avdHome.toString()));
+            // No port, no folder of its own: a shared one would be emptied under another copy.
+            if (port > 0) {
+                env.put(TMP, UserDirs.cache().resolve("emulator-tmp").resolve(String.valueOf(port)).toString());
+            }
+            return Map.copyOf(env);
+        }
+
+        /** These tools for an emulator on console {@code consolePort}. */
+        Tools onPort(int consolePort) {
+            return new Tools(sdk, sdkmanager, avdmanager, emulator, adb, avdHome, consolePort,
+                    EmulatorGrpc.portFor(consolePort));
         }
 
         /** The emulator's temp folder variable. */
@@ -193,6 +204,7 @@ public final class ReferenceBuild {
                 }
                 return Optional.of(Files.createDirectories(folder));
             } catch (IOException e) {
+                Diag.log("[Reference] temp folder " + folder + " not emptied, the emulator keeps its own: " + e);
                 return Optional.empty();
             }
         }

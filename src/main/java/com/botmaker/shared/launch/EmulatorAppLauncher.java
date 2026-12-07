@@ -7,6 +7,7 @@ import com.botmaker.shared.Diag;
 import com.botmaker.shared.emulator.AdbDevice;
 import com.botmaker.shared.emulator.AndroidPage;
 import com.botmaker.shared.emulator.EmulatorInstance;
+import com.botmaker.shared.emulator.HeldInstances;
 import com.botmaker.shared.emulator.EmulatorInstances;
 import com.botmaker.shared.emulator.EmulatorLauncher;
 import com.botmaker.shared.emulator.EmulatorLiveness;
@@ -452,16 +453,21 @@ public final class EmulatorAppLauncher {
      * or another game's layer, and only a fresh boot loads the game's. A copy is read-only, so its stop loses nothing.
      */
     private static void restartWithoutGame(EmulatorInstance copy, String packageName, Consumer<String> progress) {
-        if (!EmulatorLiveness.running(copy)) return;
+        if (!EmulatorLiveness.running(copy) || HeldInstances.heldElsewhere(copy)) return;
+        // Stopped only on the package manager's own answer lacking the game: a copy still booting, or an adb
+        // hiccup, answers nothing, and that copy may be another run's.
         try (AdbDevice device = connect(copy)) {
-            if (device.isInstalled(packageName)) return;
+            List<String> packages = device.allPackages();
+            if (packages.isEmpty() || packages.contains(packageName)) return;
         } catch (Exception e) {
             return;
         }
         Diag.log("[Target] emu-app: " + copy.name() + " runs without " + packageName + ": restarting it on the game");
         report(progress, "Restarting " + copy.name() + " on " + packageName + "…");
         try {
-            EmulatorLauncher.stopAndWait(copy, Duration.ofSeconds(30));
+            if (!EmulatorLauncher.stopAndWait(copy, Duration.ofSeconds(30))) {
+                Diag.log("[Target] emu-app: " + copy.name() + " did not stop in 30 s; its start may fail");
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
