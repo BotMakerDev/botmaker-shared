@@ -202,6 +202,31 @@ class WritableSessionTest {
         assertFalse(ReferenceBoot.AVD.isWriteLocked());
     }
 
+    /** The game is stopped on the device before its save, so a copy starts it as every run does. */
+    @Test
+    void forceStopStopsTheGame() throws Exception {
+        try (WritableSession session = open()) {
+            session.forceStop(GAME);
+        }
+        assertTrue(host.ran("am force-stop " + GAME), host.commands.toString());
+    }
+
+    /** A walk that failed marks the kept layer, its record otherwise unchanged. */
+    @Test
+    void markFailedNotesWhyOnTheKeptLayer() throws Exception {
+        String snapshot = Layers.gameSnapshot(GAME, 42);
+        Files.createDirectories(ReferenceBoot.snapshotFolder(home, RECIPE, snapshot));
+        LayerRecord kept = LayerRecord.setUp("a:b", Path.of("/x"), "f", Instant.EPOCH);
+        LayerRecords.write(home, RECIPE, snapshot, kept);
+        try (WritableSession session = open()) {
+            session.markFailed(GAME, 42, "the ready screen is not met", "g");
+        }
+        LayerRecord read = LayerRecords.read(home, RECIPE, snapshot).orElseThrow();
+        assertEquals("the ready screen is not met", read.failed().orElseThrow());
+        assertEquals("g", read.failedFingerprint().orElseThrow());
+        assertEquals("f", read.fingerprint());
+    }
+
     /** A refused open boots nothing and holds nothing. */
     @Test
     void anUnbuiltReferenceIsRefused() throws Exception {

@@ -87,6 +87,18 @@ class ApkLibraryTest {
         assertTrue(ApkLibrary.entry("a.b", Path.of("readme.txt")).isEmpty());
     }
 
+    /** A layer's own version is found by its code alone, never a newer or older one (2026-12-07). */
+    @Test
+    void aVersionIsFoundByItsCodeOnly(@TempDir Path dir) throws Exception {
+        ApkLibrary library = new ApkLibrary(dir.resolve("apps"));
+        library.add(apk(dir.resolve("a.apk"), 5));
+        library.add(apk(dir.resolve("b.apk"), 6));
+
+        assertEquals(5, library.find("com.example.solitaire", 5, List.of()).orElseThrow().versionCode());
+        assertTrue(library.find("com.example.solitaire", 4, List.of()).isEmpty());
+        assertTrue(library.find("com.other.game", 5, List.of("x86_64")).isEmpty());
+    }
+
     @Test
     void aDownloadIsTheNewestFileOfThatPackageChangedSinceThePageOpened(@TempDir Path dir) throws Exception {
         Instant opened = Instant.now().minusSeconds(60);

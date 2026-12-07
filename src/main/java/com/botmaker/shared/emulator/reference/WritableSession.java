@@ -203,6 +203,23 @@ public final class WritableSession implements AutoCloseable {
     }
 
     /**
+     * Stops {@code packageName} on the device ({@code am force-stop}): a layer is saved with its game closed, so a
+     * copy's run starts it as every run does.
+     */
+    public void forceStop(String packageName) throws IOException, InterruptedException {
+        host.run(READ, ReferenceBuild.shell(tools, "am force-stop " + packageName));
+    }
+
+    /**
+     * Notes on {@code packageName}'s layer at {@code versionCode} that a setup walk of {@code fingerprint} failed for
+     * {@code why}, keeping the layer; nothing when this PC keeps no such layer.
+     */
+    public void markFailed(String packageName, long versionCode, String why, String fingerprint) throws IOException {
+        LayerRecords.markFailed(tools.avdHome(), recipe, Layers.gameSnapshot(packageName, versionCode), why,
+                fingerprint);
+    }
+
+    /**
      * Saves the device as {@code packageName}'s layer at {@code versionCode}, with {@code record} beside it (a bare
      * record writes none, and removes one an earlier save of the same name left), when the device is still the
      * reference; deletes the game's older layers but the one this session booted from.

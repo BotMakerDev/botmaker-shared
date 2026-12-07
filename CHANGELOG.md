@@ -14,6 +14,10 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **What a setup walk needs of the reference** (2026-12-07, plan `2026-12-07-game-setup-layer.md` phase 4):
+  `WritableSession.forceStop` stops a package before its layer is saved, `WritableSession.markFailed` notes on the
+  kept layer why a walk failed, `Layers.newestGameVersion` gives the newest game layer's version code, and
+  `ApkLibrary.find` gives the app file of one exact version code.
 - **The reference AVD held writable for as long as its caller needs** (2026-12-07, plan
   `2026-12-07-game-setup-layer.md` phase 3): `emulator.reference.WritableSession` boots the AVD writable once no copy
   of it runs, holds the AVD's write lock until it is closed (by the thread that opened it), gives the device and a

@@ -160,6 +160,20 @@ public final class ApkLibrary {
                                 : device.indexOf(entry.abi())));
     }
 
+    /**
+     * {@code packageName}'s version {@code versionCode} here that a device whose processors are {@code abis} runs, best
+     * first as {@link #newest} picks; empty when the library no longer holds that version (2026-12-07, a game layer's
+     * setup installs the very version its layer holds).
+     */
+    public Optional<Entry> find(String packageName, long versionCode, List<String> abis) {
+        List<CpuAbi> device = abis == null ? List.of() : abis.stream().map(CpuAbi::fromId)
+                .filter(abi -> abi != CpuAbi.ANY && abi != CpuAbi.UNKNOWN).distinct().toList();
+        return versions(packageName).stream().filter(entry -> entry.versionCode() == versionCode)
+                .filter(entry -> device.isEmpty() || device.stream().anyMatch(entry.abi()::serves))
+                .min(Comparator.comparingInt(entry -> entry.abi() == CpuAbi.ANY ? device.size()
+                        : device.indexOf(entry.abi())));
+    }
+
     /** The bytes every file of the library takes. */
     public long size() {
         return packages().stream().flatMap(pkg -> versions(pkg).stream()).mapToLong(Entry::size).sum();

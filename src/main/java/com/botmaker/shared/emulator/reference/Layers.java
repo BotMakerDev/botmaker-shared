@@ -112,6 +112,12 @@ public final class Layers {
         return versions.isEmpty() ? Optional.empty() : Optional.of(gameSnapshot(packageName, versions.getLast()));
     }
 
+    /** The version code of {@code packageName}'s newest game layer on {@code recipe}; empty when the game is not on it. */
+    public static OptionalLong newestGameVersion(ReferenceDevice recipe, String packageName) {
+        List<Long> versions = gameVersions(AndroidSdk.avdHome(), recipe, packageName);
+        return versions.isEmpty() ? OptionalLong.empty() : OptionalLong.of(versions.getLast());
+    }
+
     /**
      * {@code instance} as it starts to play {@code packageName}: a copy of a reference boots the game's newest layer
      * instead of the bare reference, its launch command's {@code -snapshot} swapped (2026-12-07: nothing booted a run
