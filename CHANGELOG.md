@@ -14,6 +14,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A game layer says what set it up** (2026-12-07, plan `2026-12-07-game-setup-layer.md` phase 2):
+  `emulator.reference.LayerRecord`, kept as `setup.properties` in the layer's snapshot folder of the reference AVD,
+  names the bot that set the game up, its folder, the setup's fingerprint and when; a layer may be marked stale (the
+  first reason kept) or failed (with the fingerprint that failed). `LayerRecords` reads it (no file or a torn one:
+  a bare layer, logged) and writes it atomically, temp file then move, under one lock.
 - **A game started to map shows what a run sees** (2026-12-07): `EmulatorAppLauncher` grants the game's requested
   permissions before it starts, as a run does, and `QuietRun.calm` marks Android's "Viewing full screen" banner seen.
   A fresh read-only copy of a reference showed both over the game's first frame.
