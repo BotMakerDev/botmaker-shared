@@ -14,6 +14,10 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **An emulator's memory is never swapped out on Linux** (2026-12-07): `NoSwap` starts each emulator (reference
+  boots, builds and layers, and `EmulatorLauncher`'s) in a systemd user scope with `MemorySwapMax=0`, so the kernel
+  takes memory from other programs first. A guest half in the host's swap froze for seconds at a time and Android said
+  "System UI isn't responding". Without systemd-run, the command runs as before.
 - **Google's idle apps are off on an emulator BotMaker drives** (2026-12-07): Messages, Digital Wellbeing, Gmail,
   Android System Intelligence, YouTube Music, Maps, Drive, Photos and Calendar, which started and synced on every boot
   of a reference copy until its 2 GB guest swapped and System UI stopped answering. `QuietRun.calm` takes the app the

@@ -8,6 +8,7 @@ import com.botmaker.shared.Spawn;
 import com.botmaker.shared.emulator.AndroidSdk;
 import com.botmaker.shared.emulator.CpuAbi;
 import com.botmaker.shared.emulator.EmulatorGrpc;
+import com.botmaker.shared.emulator.NoSwap;
 import com.botmaker.shared.emulator.EmulatorGrpc.SnapshotState;
 import com.botmaker.shared.emulator.EmulatorInstall;
 import com.botmaker.shared.emulator.reference.DeviceSetting.Key;
@@ -262,7 +263,7 @@ public final class ReferenceBuild {
                 Map<String, String> told = new LinkedHashMap<>(env);
                 String tmp = told.remove(Tools.TMP);
                 if (tmp != null) Tools.freshTmp(Path.of(tmp)).ifPresent(made -> told.put(Tools.TMP, made.toString()));
-                Process process = Spawn.detached(command, told);
+                Process process = Spawn.detached(NoSwap.guarded(command), told);
                 return new Started() {
                     @Override
                     public boolean alive() {

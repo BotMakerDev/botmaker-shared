@@ -109,7 +109,7 @@ public final class EmulatorLauncher {
     }
 
     private static void start(List<String> command) throws IOException {
-        ProcessBuilder builder = new ProcessBuilder(command)
+        ProcessBuilder builder = new ProcessBuilder(NoSwap.guarded(command))
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD);
         File folder = folderOf(command.getFirst());
