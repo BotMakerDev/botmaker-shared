@@ -248,6 +248,15 @@ public final class EmulatorInstall {
         return Arrays.stream(said.strip().split("\\s*,\\s*")).filter(one -> !one.isBlank()).distinct().toList();
     }
 
+    /** The processors running {@code instance} runs apps for, best first; empty when it does not answer. */
+    public static List<String> abis(EmulatorInstance instance) {
+        try (AdbDevice device = AdbDevice.connect(instance.adb())) {
+            return abis(device.shell("getprop ro.product.cpu.abilist"), device.shell("getprop ro.product.cpu.abi"));
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+    }
+
     /** Starts {@code instance} when stopped and reads what it says about {@code packageName}. */
     public static DeviceFacts facts(EmulatorInstance instance, String packageName, Consumer<String> progress) {
         Optional<EmulatorInstance> ready = EmulatorReadiness.bringUp(instance, progress);

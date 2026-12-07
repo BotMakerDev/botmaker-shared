@@ -14,6 +14,8 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **An emulator's processors** (2026-12-07): `EmulatorInstall.abis(instance)` reads the processors a running
+  instance runs apps for, best first (`ro.product.cpu.abilist`).
 - **A failed setup is tried again after a change** (2026-12-07, plan `2026-12-07-game-setup-layer.md` phase 5):
   `LayerRecords.clearFailed` (and `LayerRecord.retried`) forgets a layer's failed walk, keeping its stale mark.
 - **What a setup walk needs of the reference** (2026-12-07, plan `2026-12-07-game-setup-layer.md` phase 4):
