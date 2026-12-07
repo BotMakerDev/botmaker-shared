@@ -169,7 +169,7 @@ public final class ReferenceBoot {
             } finally {
                 AVD.readLock().unlock();
             }
-            Spawn.detached(command, tools.get().env());
+            Host.REAL.start(command, tools.get().env());
             return true;
         } catch (IOException e) {
             failed(progress, "The reference device did not start: " + e.getMessage());

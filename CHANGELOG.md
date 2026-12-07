@@ -14,6 +14,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A reference emulator's temp folder is below the cache, emptied at each start** (2026-12-07): `ReferenceBuild.Tools.env`
+  sets `ANDROID_TMP` to `<cache>/emulator-tmp/<port>/`, which `Host.REAL.start` empties first (no emulator holds the
+  port then). A read-only copy writes its disk overlay there; in the default `/tmp/android-<user>/`, a tmpfs, the
+  copies runs had killed left 24 overlays, 2.1 GB of memory. `LayersTest`'s `layerSaveWithLiveRuns` and
+  `newGameVersionNewLayer` already failed before (the fake's Play versions against the frozen-Play check).
 - **A game's download goes below the cache, never the system temp folder** (2026-12-07): goopdl's and apkeep's
   downloads and an unpacked `.xapk` are made in `UserDirs.workFolder`, `<cache>/work/`. `/tmp` is a tmpfs on Fedora,
   memory, and a Google Play download of several GB went there.

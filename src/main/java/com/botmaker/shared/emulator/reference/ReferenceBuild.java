@@ -13,6 +13,7 @@ import com.botmaker.shared.emulator.reference.DeviceSetting.Key;
 import com.botmaker.shared.emulator.reference.DeviceSetting.Namespace;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.GooglePlay;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.SystemImage;
+import com.botmaker.shared.tools.UserDirs;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,6 +21,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -165,11 +167,34 @@ public final class ReferenceBuild {
 
         /**
          * What the pinned emulator is started with: it lives in BotMaker's cache, outside any SDK, so it is told
-         * where the SDK (the system image) and the AVDs are.
+         * where the SDK (the system image) and the AVDs are, and its temp folder ({@link #TMP}), one per port below
+         * the cache, which {@link Host#REAL} empties before the start. A read-only copy writes its disk overlay there;
+         * in the default {@code /tmp/android-<user>/}, a tmpfs on Fedora, each copy a run killed left hundreds of MB
+         * of memory behind (2026-12-07: 24 of them, 2.1 GB).
          */
         Map<String, String> env() {
             return Map.of("ANDROID_HOME", sdk.toString(), "ANDROID_SDK_ROOT", sdk.toString(),
-                    "ANDROID_AVD_HOME", avdHome.toString());
+                    "ANDROID_AVD_HOME", avdHome.toString(),
+                    TMP, UserDirs.cache().resolve("emulator-tmp").resolve(String.valueOf(port)).toString());
+        }
+
+        /** The emulator's temp folder variable. */
+        static final String TMP = "ANDROID_TMP";
+
+        /** {@code folder} made empty; none when it cannot be, and the emulator keeps its own default. */
+        static Optional<Path> freshTmp(Path folder) {
+            try {
+                if (Files.isDirectory(folder)) {
+                    try (var walk = Files.walk(folder)) {
+                        for (Path each : walk.sorted(Comparator.reverseOrder()).toList()) {
+                            if (!each.equals(folder)) Files.deleteIfExists(each);
+                        }
+                    }
+                }
+                return Optional.of(Files.createDirectories(folder));
+            } catch (IOException e) {
+                return Optional.empty();
+            }
         }
     }
 
@@ -221,7 +246,11 @@ public final class ReferenceBuild {
 
             @Override
             public Started start(List<String> command, Map<String, String> env) throws IOException {
-                Process process = Spawn.detached(command, env);
+                // Started only when no emulator holds its port, so what is in its temp folder is a dead copy's.
+                Map<String, String> told = new LinkedHashMap<>(env);
+                String tmp = told.remove(Tools.TMP);
+                if (tmp != null) Tools.freshTmp(Path.of(tmp)).ifPresent(made -> told.put(Tools.TMP, made.toString()));
+                Process process = Spawn.detached(command, told);
                 return new Started() {
                     @Override
                     public boolean alive() {

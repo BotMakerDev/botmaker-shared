@@ -288,8 +288,11 @@ class ReferenceBootTest {
         assertTrue(boot(host, new FakeFleet(host)).isPresent(), said.toString());
 
         assertEquals(EMULATOR.toString(), host.started.getFirst().getFirst());
+        Map<String, String> env = host.envs.getFirst();
         assertEquals(Map.of("ANDROID_HOME", SDK.toString(), "ANDROID_SDK_ROOT", SDK.toString(),
-                "ANDROID_AVD_HOME", home.toString()), host.envs.getFirst());
+                "ANDROID_AVD_HOME", home.toString()), Map.of("ANDROID_HOME", env.get("ANDROID_HOME"),
+                "ANDROID_SDK_ROOT", env.get("ANDROID_SDK_ROOT"), "ANDROID_AVD_HOME", env.get("ANDROID_AVD_HOME")));
+        assertTrue(env.get("ANDROID_TMP").endsWith("emulator-tmp/5554"), env.toString());
     }
 
     /** A run dealt a game boots its layer, read-only like the reference; a layer this PC lacks is refused, not booted. */

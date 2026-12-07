@@ -38,6 +38,21 @@ class ReferenceBuildTest {
     @TempDir
     Path home;
 
+    /** An emulator's temp folder starts empty: what a killed copy left there is gone before the next one starts. */
+    @Test
+    void theEmulatorsTempFolderStartsEmpty() throws Exception {
+        Path tmp = home.resolve("emulator-tmp/5554");
+        Files.createDirectories(tmp.resolve("sub"));
+        Files.writeString(tmp.resolve("emulator-abc.qcow2"), "overlay");
+        Files.writeString(tmp.resolve("sub/x"), "x");
+        assertEquals(Optional.of(tmp), ReferenceBuild.Tools.freshTmp(tmp));
+        try (var left = Files.list(tmp)) {
+            assertEquals(0, left.count());
+        }
+        assertEquals(Optional.of(home.resolve("new")), ReferenceBuild.Tools.freshTmp(home.resolve("new")));
+        assertTrue(Files.isDirectory(home.resolve("new")));
+    }
+
     @Test
     void readsTheRevisionFromEitherSdkmanagersTable() {
         assertEquals(OptionalInt.of(14), ReferenceBuild.revisionIn(
