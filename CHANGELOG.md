@@ -14,6 +14,10 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A plugin reloaded no longer leaves a 63 MB OpenCV copy in `/tmp`** (2026-12-07): a second class loader of
+  one JVM cannot load the cached library at its path, and used to fall back to OpenPnP's `loadLocally`. That copy
+  was deleted only on a clean exit, and 34 piled up in one day on a tmpfs. It now loads the cached file under a
+  name of its own beside it, a hard link deleted once loaded (`OpenCvNative.loadAgain`).
 - **The reference snapshot is saved once the device has quieted down** (2026-12-07): a new build step,
   `QUIET_DOWN`, runs before the snapshot. It turns the idle apps off, finishes dexopt with
   `cmd package bg-dexopt-job`, and waits until the guest's load stays under 2 with no new ANR for 60 s (at most

@@ -32,7 +32,8 @@ import java.util.jar.JarFile;
  * by every JVM after. OpenPnP's own {@code loadLocally} unpacks it into a fresh temporary folder per JVM and deletes
  * it only on a clean exit: a bot run killed or crashed left its 63 MB copy behind, and with {@code /tmp} a tmpfs, 52
  * of them held 3.2 GB of memory, enough to starve Waydroid. {@code loadLocally} stays the fallback for a platform the
- * jar does not carry, an OpenPnP not loaded from a jar, or a cache that cannot be written.
+ * jar does not carry, an OpenPnP not loaded from a jar, or a cache that cannot be written. A second class loader of
+ * one JVM loads it under a name of its own ({@link #loadAgain}).
  *
  * <p>Call {@link #ensureLoaded()} from a {@code static {}} block on any class that links an
  * {@code org.opencv} type, before it is first touched.
@@ -46,12 +47,48 @@ public final class OpenCvNative {
     public static synchronized void ensureLoaded() {
         if (loaded) return;
         try {
-            System.load(cached().toString());
+            Path library = cached();
+            try {
+                System.load(library.toString());
+            } catch (UnsatisfiedLinkError takenByAnotherLoader) {
+                loadAgain(library);
+            }
         } catch (RuntimeException | UnsatisfiedLinkError notCached) {
             // OpenPnP handles extracting and loading the correct OS native library automatically.
             OpenCV.loadLocally();
         }
         loaded = true;
+    }
+
+    /**
+     * Loads {@code library} for a second class loader of this JVM (a plugin's, reloaded or bound again), which the JVM
+     * refuses at a path another loader holds: under a name of its own beside it, a hard link where the file system
+     * allows one, the name deleted once loaded. A loaded library outlives its file on Linux and macOS; where the
+     * delete fails (Windows) it is retried at exit. Before this, such a loader fell back to {@code loadLocally}, and
+     * each plugin reload left a 63 MB copy in {@code /tmp} (34 in one day, 2026-12-07).
+     */
+    static void loadAgain(Path library) {
+        Path again = null;
+        try {
+            again = Files.createTempFile(library.getParent(), "loader-", "-" + library.getFileName());
+            Files.delete(again);
+            try {
+                Files.createLink(again, library);
+            } catch (IOException | UnsupportedOperationException noLink) {
+                Files.copy(library, again);
+            }
+            System.load(again.toString());
+        } catch (IOException e) {
+            throw new UncheckedIOException("could not load OpenCV again from " + library, e);
+        } finally {
+            if (again != null) {
+                try {
+                    Files.deleteIfExists(again);
+                } catch (IOException inUse) {
+                    again.toFile().deleteOnExit();
+                }
+            }
+        }
     }
 
     /**
