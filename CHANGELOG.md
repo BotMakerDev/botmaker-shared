@@ -14,6 +14,9 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A goopdl venv whose Python is gone is made again** (2026-12-07): `ManagedTools.goopdlInstalled` also needs the
+  venv's own `python` to resolve. mise had removed the Python 3.12 the venv linked to, and the Google sign-in failed
+  with `Cannot run program …/goopdl-1.3.1/bin/python` instead of reinstalling.
 - **A reference holds the Google Play its recipe names, then Play is disabled** (2026-12-06, plan
   `2026-12-06-reference-play-frozen.md`): a copy that ran a few minutes let Play update Play services in memory
   (23.18.18 to 26.46.33), so two copies of one reference drew Google's sign-in differently. The recipe gains

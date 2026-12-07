@@ -129,6 +129,21 @@ class ManagedToolsTest {
         assertTrue(ManagedTools.scrcpyServerPath().startsWith(dir));
     }
 
+    /** A goopdl venv whose Python link points at a Python since removed is no goopdl: it is made again. */
+    @Test
+    void aVenvWhosePythonIsGoneIsNotInstalled(@TempDir Path dir) throws Exception {
+        System.setProperty(UserDirs.CACHE_PROPERTY, dir.toString());
+        Path venv = ManagedTools.goopdlVenv();
+        Path bin = Files.createDirectories(venv.resolve("bin"));
+        Files.writeString(venv.resolve("botmaker-installed"), "done");
+        Files.writeString(bin.resolve("goopdl"), "#!/bin/sh");
+        Path python = Files.writeString(dir.resolve("python3.12"), "");
+        Files.createSymbolicLink(bin.resolve("python"), python);
+        assertEquals(bin.resolve("goopdl"), ManagedTools.goopdlInstalled().orElseThrow());
+        Files.delete(python);
+        assertTrue(ManagedTools.goopdlInstalled().isEmpty());
+    }
+
     /** Windows asks the py launcher too, last; elsewhere there is none. */
     @Test
     void windowsAsksThePyLauncherLast() {

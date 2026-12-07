@@ -280,13 +280,14 @@ public final class ManagedTools {
 
     /**
      * BotMaker's own goopdl when its venv is complete. Never one on the user's {@code PATH}: theirs may be another
-     * version, and its token files are theirs to manage.
+     * version, and its token files are theirs to manage. A venv whose Python is gone is not complete
+     * (2026-12-07: mise removed the Python 3.12 the venv's {@code python} linked to), so the install makes it again.
      */
     public static Optional<Path> goopdlInstalled() {
         Path venv = goopdlVenv();
         Path goopdl = goopdlIn(venv, windows());
-        return Files.isRegularFile(venv.resolve(GOOPDL_DONE)) && Files.isRegularFile(goopdl) ? Optional.of(goopdl)
-                : Optional.empty();
+        return Files.isRegularFile(venv.resolve(GOOPDL_DONE)) && Files.isRegularFile(goopdl)
+                && Files.isRegularFile(venvPython(venv, windows())) ? Optional.of(goopdl) : Optional.empty();
     }
 
     /** The Python of BotMaker's goopdl venv when it is complete: what runs goopdl's own modules. */
