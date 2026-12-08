@@ -82,7 +82,10 @@ public final class KeptDevices {
     }
 
     static Optional<KeptDevice> keptOf(Path avdHome, String avd) {
-        return list(avdHome).stream().filter(kept -> kept.avd().equals(avd)).findFirst();
+        // Asked for every AVD listed: only one named as a kept device has its folder read.
+        if (!avd.contains(KeptDevice.KEPT)) return Optional.empty();
+        Path folder = avdHome.resolve(avd + ".avd");
+        return read(folder).filter(kept -> kept.avd().equals(avd));
     }
 
     /**

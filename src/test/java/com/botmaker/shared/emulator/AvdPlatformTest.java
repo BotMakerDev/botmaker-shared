@@ -4,6 +4,8 @@
 package com.botmaker.shared.emulator;
 
 import com.botmaker.shared.emulator.reference.EmulatorDownload;
+import com.botmaker.shared.emulator.reference.KeptDevice;
+import com.botmaker.shared.emulator.reference.ReferenceDevice;
 import com.botmaker.shared.emulator.reference.ReferenceDevices;
 import com.botmaker.shared.platform.Os;
 import org.junit.jupiter.api.Test;
@@ -11,11 +13,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -92,6 +97,34 @@ class AvdPlatformTest {
         assertTrue(launch.containsAll(List.of("-snapshot", "reference", "-read-only", "-no-snapshot-save", "-grpc",
                 "8558")), launch.toString());
         assertEquals(List.of(ADB.toString(), "-s", "emulator-5558", "emu", "kill"), reference.stopCommand());
+    }
+
+    /** A kept device is one place under its own name, while its reference lists as many copies as this PC allows. */
+    @Test
+    void aKeptDeviceListsOnceUnderItsOwnName() {
+        String ref = "BotMaker_android-34_v1";
+        String kept = ref + "_kept1";
+        AvdPlatform.Slots slots = AvdPlatform.slots(List.of(ref, kept), List.of(), Map.of(), Map.of(),
+                avd -> AvdPlatform.copiesOf(avd, 3));
+
+        assertEquals(List.of(ref, ref + " (2)", ref + " (3)", kept), slots.names());
+    }
+
+    /** A kept device starts cold and writable on the reference's pinned build, and is powered off, not killed. */
+    @Test
+    void aKeptDeviceStartsOnItsOwnCommand() {
+        ReferenceDevice recipe = ReferenceDevices.ANDROID_34_V1.recipe();
+        KeptDevice kept = new KeptDevice(recipe.avdName() + "_kept1", 1, recipe.id(), recipe.version(),
+                recipe.gpu(), Instant.EPOCH, recipe.version());
+
+        EmulatorInstance instance = AvdPlatform.instance(kept.avd(), 5560, EmulatorState.STOPPED, EMULATOR, ADB,
+                Optional.of(kept));
+
+        List<String> launch = instance.launchCommand();
+        assertEquals(EmulatorDownload.path(recipe.emulator()).toString(), launch.getFirst());
+        assertTrue(launch.containsAll(List.of("-avd", kept.avd(), "-no-snapshot", "-port", "5560")), launch.toString());
+        assertFalse(launch.contains("-read-only"), launch.toString());
+        assertEquals(List.of(ADB.toString(), "-s", "emulator-5560", "shell", "reboot", "-p"), instance.stopCommand());
     }
 
     @Test

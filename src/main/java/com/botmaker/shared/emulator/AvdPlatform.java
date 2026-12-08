@@ -4,6 +4,8 @@
 package com.botmaker.shared.emulator;
 
 import com.botmaker.shared.emulator.reference.EmulatorDownload;
+import com.botmaker.shared.emulator.reference.KeptDevice;
+import com.botmaker.shared.emulator.reference.KeptDevices;
 import com.botmaker.shared.emulator.reference.ReferenceBoot;
 import com.botmaker.shared.emulator.reference.ReferenceBuild;
 import com.botmaker.shared.emulator.reference.ReferenceDevice;
@@ -96,10 +98,18 @@ public final class AvdPlatform implements EmulatorPlatform {
         Map<String, Integer> byArgs = runningByArgs(lines);
         Path adb = AdbTools.binary().map(File::toPath).orElse(null);
         int copies = ThisPc.settings().copies();
-        Slots slots = slots(avds, lines, byArgs, namesOf(devices, byArgs),
-                avd -> ReferenceDevices.ofAvd(avd).isPresent() ? copies : 1);
+        Slots slots = slots(avds, lines, byArgs, namesOf(devices, byArgs), avd -> copiesOf(avd, copies));
         return instances(slots.names(), slots.byArgs(), devices, slots.nameBySerial(), AvdPlatform::free,
                 emulator.orElse(null), adb);
+    }
+
+    /**
+     * How many places {@code avd} lists as: a reference AVD the {@code copies} this PC runs of it at once, any other
+     * one once. A kept device's name ({@code <reference AVD>_kept<N>}) is no reference AVD's, so its one writable AVD
+     * never lists as copies ({@code AvdPlatformTest.aKeptDeviceListsOnceUnderItsOwnName}).
+     */
+    static int copiesOf(String avd, int copies) {
+        return ReferenceDevices.ofAvd(avd).isPresent() ? copies : 1;
     }
 
     /** The instances to list, as {@link #instances} takes them. */
@@ -311,18 +321,35 @@ public final class AvdPlatform implements EmulatorPlatform {
      * One AVD on {@code port}: started there by {@code emulator}, stopped by {@code adb}; no command for a null one. A
      * reference AVD starts as a read-only copy of its snapshot on its own pinned emulator build, never on
      * {@code emulator} ({@link ReferenceBoot#command}); {@link EmulatorLauncher} runs that command through
-     * {@link ReferenceBoot#launch}, which fetches the build and gives it its environment.
+     * {@link ReferenceBoot#launch}, which fetches the build and gives it its environment. A kept device starts cold and
+     * writable on its recipe's pinned build ({@link ReferenceBoot#keptCommand}) and is powered off rather than killed.
      */
     public static EmulatorInstance instance(String avd, int port, EmulatorState state, Path emulator, Path adb) {
+        return instance(avd, port, state, emulator, adb,
+                ReferenceDevices.ofAvd(avd).isPresent() ? Optional.empty() : KeptDevices.keptOf(avd));
+    }
+
+    /** {@link #instance(String, int, EmulatorState, Path, Path)}, {@code kept} the kept device {@code avd} is. */
+    static EmulatorInstance instance(String avd, int port, EmulatorState state, Path emulator, Path adb,
+                                     Optional<KeptDevice> kept) {
         String serial = SERIAL_PREFIX + port;
         // A copy of a reference is listed by its copy's name and started on its AVD.
         Optional<ReferenceDevice> reference = ReferenceDevices.ofAvd(avd);
+        Optional<ReferenceDevice> keptOn = kept.flatMap(KeptDevice::recipe);
         List<String> launch = reference.isPresent()
                 ? ReferenceBoot.command(EmulatorDownload.path(reference.get().emulator()), reference.get(),
                 ReferenceBuild.SNAPSHOT, port, ThisPc.settings())
-                : emulator == null ? List.of()
+                : keptOn.isPresent()
+                ? ReferenceBoot.keptCommand(EmulatorDownload.path(keptOn.get().emulator()), keptOn.get(), kept.get(),
+                port, ThisPc.settings())
+                // A kept device on a recipe this BotMaker does not know has no start: a plain one would be unpinned.
+                : emulator == null || kept.isPresent() ? List.of()
                 : List.of(emulator.toString(), "-avd", avd, "-port", Integer.toString(port));
-        List<String> stop = adb == null ? List.of() : List.of(adb.toString(), "-s", serial, "emu", "kill");
+        // A kept device's is the power-off alone: EmulatorLauncher.stop runs ReferenceBoot.powerOff, which kills one
+        // that hangs.
+        List<String> stop = adb == null ? List.of()
+                : kept.isPresent() ? List.of(adb.toString(), "-s", serial, "shell", "reboot", "-p")
+                : List.of(adb.toString(), "-s", serial, "emu", "kill");
         return new EmulatorInstance(PLATFORM_ID, avd, new AdbEndpoint.Server(serial), launch, stop, state);
     }
 
@@ -404,7 +431,7 @@ public final class AvdPlatform implements EmulatorPlatform {
     }
 
     /** {@code 5554} for {@code emulator-5554}; -1 for any other serial. */
-    static int serialPort(String serial) {
+    public static int serialPort(String serial) {
         return serial.startsWith(SERIAL_PREFIX) ? port(serial.substring(SERIAL_PREFIX.length())) : -1;
     }
 

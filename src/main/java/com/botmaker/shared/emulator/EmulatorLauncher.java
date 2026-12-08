@@ -4,6 +4,8 @@
 package com.botmaker.shared.emulator;
 
 import com.botmaker.shared.Diag;
+import com.botmaker.shared.emulator.reference.KeptDevice;
+import com.botmaker.shared.emulator.reference.KeptDevices;
 import com.botmaker.shared.emulator.reference.ReferenceBoot;
 import com.botmaker.shared.emulator.reference.ReferenceDevice;
 import com.botmaker.shared.emulator.reference.ReferenceDevices;
@@ -53,12 +55,26 @@ public final class EmulatorLauncher {
             return ReferenceBoot.launch(reference.get(), instance.launchCommand(),
                     said -> Diag.log("[Emulator] " + said));
         }
+        Optional<KeptDevice> kept = keptOf(instance);
+        if (kept.isPresent()) {
+            return ReferenceBoot.launchKept(kept.get(), instance.launchCommand(),
+                    said -> Diag.log("[Emulator] " + said));
+        }
         return run(instance.launchCommand());
     }
 
-    /** Dispatches {@code instance}'s host stop command. {@code false} if it has none or the spawn fails. */
+    /**
+     * Dispatches {@code instance}'s host stop command. {@code false} if it has none or the spawn fails. A kept device is
+     * powered off in the background, killed only if it hangs ({@link ReferenceBoot#powerOff}).
+     */
     public static boolean stop(EmulatorInstance instance) {
-        return instance != null && run(instance.stopCommand());
+        if (instance == null || !instance.canStop()) return false;
+        if (keptOf(instance).isPresent()) return ReferenceBoot.powerOff(instance);
+        return run(instance.stopCommand());
+    }
+
+    private static Optional<KeptDevice> keptOf(EmulatorInstance instance) {
+        return instance.platformId() == PlatformId.AVD ? KeptDevices.keptOf(instance.name()) : Optional.empty();
     }
 
     /**

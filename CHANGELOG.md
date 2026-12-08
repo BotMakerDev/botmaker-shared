@@ -14,6 +14,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A kept device boots and lists as a place** (2026-12-08). `AvdPlatform` lists a kept device once, under its own
+  AVD name, and starts it cold and writable on its recipe's pinned emulator build (`ReferenceBoot.keptCommand`:
+  `-no-snapshot`, never `-read-only`). Before the start, this PC's memory and cores go into its `config.ini` and the
+  window scale into its `emulator-user.ini`. Its stop powers it off (`adb shell reboot -p`); the emulator is killed
+  only when it still runs 60 s later (`ReferenceBoot.shutDown`).
 - **Kept devices: writable copies of a reference device that keep their state** (2026-12-08, spec
   `2026-12-08-kept-devices-design.md`). `KeptDevices.make` copies a built reference AVD's folder into
   `<reference AVD>_kept<N>.avd`, with the lowest free N. On Linux it uses `cp -a --reflink=auto`. The snapshots,

@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -40,6 +41,8 @@ class ReferenceBootTest {
     /** The pinned build in BotMaker's cache, never the SDK's {@code emulator/emulator}. */
     private static final Path EMULATOR = Path.of("/cache/emulator/16740729/emulator/emulator");
     private static final Path ADB = Path.of("/sdk/platform-tools/adb");
+    private static final KeptDevice KEPT = new KeptDevice(RECIPE.avdName() + "_kept1", 1, RECIPE.id(),
+            RECIPE.version(), RECIPE.gpu(), Instant.EPOCH, RECIPE.version());
 
     @TempDir
     Path home;
@@ -345,6 +348,58 @@ class ReferenceBootTest {
         assertTrue(said.getLast().contains("install the game on it again"), said.getLast());
     }
 
+    /** A kept device boots cold and writable on its own AVD: no snapshot, nothing read-only, the recipe's renderer. */
+    @Test
+    void aKeptDeviceBootsColdAndWritable() {
+        List<String> command = ReferenceBoot.keptCommand(EMULATOR, RECIPE, KEPT, 5560, PcSettings.defaults());
+
+        assertEquals(KEPT.avd(), command.get(command.indexOf("-avd") + 1));
+        assertEquals(RECIPE.gpu().id(), command.get(command.indexOf("-gpu") + 1));
+        assertTrue(command.containsAll(List.of("-no-snapshot", "-no-boot-anim", "-no-audio", "-grpc", "8560")),
+                command.toString());
+        assertFalse(command.contains("-read-only"), command.toString());
+        assertFalse(command.contains("-snapshot"), command.toString());
+        assertFalse(command.contains("-no-snapshot-save"), command.toString());
+    }
+
+    /** Before its boot a kept device takes this PC's memory, cores and scale, in its own folder, never the reference's. */
+    @Test
+    void aKeptDeviceTakesThisPcsMemory() throws Exception {
+        Path folder = KEPT.folder(home);
+        Files.createDirectories(folder);
+        Files.writeString(folder.resolve("config.ini"), "AvdId=" + KEPT.avd() + "\nhw.ramSize=2048\nhw.cpu.ncore=2\n");
+        FakeHost host = new FakeHost();
+        PcSettings pc = new PcSettings(8192, 6, PcSettings.WindowScale.P50, false);
+
+        ReferenceBoot.prepareKept(home, RECIPE, KEPT, pc, host);
+
+        String config = host.written.get(folder.resolve("config.ini"));
+        assertTrue(config.contains("hw.ramSize=8192") && config.contains("hw.cpu.ncore=6")
+                && config.contains("AvdId=" + KEPT.avd()), config);
+        assertTrue(host.written.get(folder.resolve(ReferenceBoot.USER_INI)).contains("window.scale=0.500000"));
+        assertEquals(2, host.written.size(), "nothing of the reference's is written");
+    }
+
+    /** A run's end powers a kept device off; it is killed only when it still runs after the grace. */
+    @Test
+    void aKeptDeviceIsPoweredOffAndKilledOnlyIfItHangs() {
+        FakeHost host = new FakeHost();
+        FakeFleet fleet = new FakeFleet(host);
+
+        assertTrue(ReferenceBoot.shutDown(KEPT.avd(), 5560, ADB, host, fleet));
+        assertTrue(host.ran("-s emulator-5560 shell reboot -p"), host.commands.toString());
+        assertFalse(host.ran("emu kill"), host.commands.toString());
+
+        FakeHost hung = new FakeHost();
+        hung.fastClock = true;
+        FakeFleet stuck = new FakeFleet(hung);
+        stuck.others.add(5560);
+        assertFalse(ReferenceBoot.shutDown(KEPT.avd(), 5560, ADB, hung, stuck));
+        assertTrue(hung.ran("-s emulator-5560 emu kill"), hung.commands.toString());
+        assertTrue(hung.paused.compareTo(ReferenceBoot.SHUT_DOWN) >= 0, hung.paused.toString());
+        assertTrue(hung.commands.getFirst().contains("reboot -p"), "the power-off comes before any kill");
+    }
+
     private Optional<EmulatorInstance> boot(FakeHost host, FakeFleet fleet) {
         return ReferenceBoot.boot(RECIPE, ReferenceBuild.SNAPSHOT, PcSettings.defaults(), said::add, SDK, EMULATOR,
                 ADB, home, host, fleet);
@@ -472,13 +527,19 @@ class ReferenceBootTest {
             return Files.isRegularFile(file) ? Optional.of(Files.readString(file)) : Optional.empty();
         }
 
+        /** Whether a pause moves the clock on at once, by its length; off, a pause returns and time runs as it does. */
+        boolean fastClock;
+        Duration paused = Duration.ZERO;
+
         @Override
         public long nanoTime() {
-            return System.nanoTime();
+            return System.nanoTime() + (fastClock ? paused.toNanos() : 0);
         }
 
         @Override
-        public void pause(Duration duration) {}
+        public void pause(Duration duration) {
+            paused = paused.plus(duration);
+        }
 
         @Override
         public SnapshotState snapshot(int grpcPort, String id) {

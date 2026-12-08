@@ -29,6 +29,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
@@ -82,15 +83,108 @@ public final class ReferenceBoot {
     }
 
     /**
-     * Writes {@code scale} as the {@code window.scale} of {@code recipe}'s AVD, in its {@code emulator-user.ini}, which
-     * the emulator reads as it opens its window ({@code -scale} is ignored since emulator 2.0).
+     * The command that starts kept device {@code device} of {@code recipe} (the recipe it is on now) on console port
+     * {@code port}: cold and writable, so what a run does stays on it, never {@code -read-only} and no snapshot loaded
+     * or saved. It draws as the recipe says and plays sound only when this PC's settings {@code pc} say so.
      */
-    static void windowScale(Path avdHome, ReferenceDevice recipe, PcSettings.WindowScale scale, Host host)
+    public static List<String> keptCommand(Path emulator, ReferenceDevice recipe, KeptDevice device, int port,
+                                           PcSettings pc) {
+        List<String> command = new ArrayList<>(List.of(emulator.toString(), "-avd", device.avd(),
+                "-port", Integer.toString(port), "-grpc", Integer.toString(EmulatorGrpc.portFor(port)),
+                "-gpu", recipe.gpu().id(), "-no-snapshot", "-no-boot-anim"));
+        if (!pc.sound()) command.add("-no-audio");
+        return List.copyOf(command);
+    }
+
+    /**
+     * Writes this PC's memory and cores {@code pc} into kept device {@code device}'s {@code config.ini}, and its window
+     * scale into its {@code emulator-user.ini}: a cold boot loads no snapshot, so it takes this PC's settings as they are.
+     */
+    static void prepareKept(Path avdHome, ReferenceDevice recipe, KeptDevice device, PcSettings pc, Host host)
             throws IOException {
-        Path file = ReferenceBuild.avdFolder(avdHome, recipe).resolve(USER_INI);
+        Path folder = device.folder(avdHome);
+        Path config = folder.resolve("config.ini");
+        Optional<String> was = host.read(config);
+        if (was.isEmpty()) throw new IOException(device.shownName() + " has no config.ini");
+        host.write(config, ReferenceBuild.merged(was.get(),
+                List.of("hw.ramSize=" + pc.ramMb(recipe), "hw.cpu.ncore=" + pc.cores(recipe))));
+        windowScale(folder, pc.scale(), host);
+    }
+
+    /**
+     * Writes {@code scale} as the {@code window.scale} of the AVD in {@code folder}, in its {@code emulator-user.ini},
+     * which the emulator reads as it opens its window ({@code -scale} is ignored since emulator 2.0).
+     */
+    static void windowScale(Path folder, PcSettings.WindowScale scale, Host host) throws IOException {
+        Path file = folder.resolve(USER_INI);
         host.write(file, ReferenceBuild.merged(host.read(file).orElse(""),
                 List.of("window.scale=" + String.format(Locale.ROOT, "%.6f", scale.factor()))));
     }
+
+    /**
+     * Powers kept device {@code instance} off, as a run's end does: the device shuts itself down, its disks written
+     * whole, and the emulator is killed only when it still runs after {@link #SHUT_DOWN}. Blocks until then; whether it
+     * went down by itself.
+     */
+    public static boolean shutDown(EmulatorInstance instance) {
+        int port = AvdPlatform.serialPort(instance.endpoint());
+        Optional<Path> adb = AndroidSdk.adb();
+        if (port < 0 || adb.isEmpty()) return false;
+        return shutDown(instance.name(), port, adb.get(), Host.REAL, Fleet.REAL);
+    }
+
+    /**
+     * {@link #shutDown(EmulatorInstance)} on a thread of its own, one per kept device however often it is asked; whether
+     * one runs. Not a daemon: a process quitting meanwhile still kills a device that hangs. {@link #launchKept} waits
+     * for it.
+     */
+    public static boolean powerOff(EmulatorInstance instance) {
+        if (AvdPlatform.serialPort(instance.endpoint()) < 0) return false;
+        Thread[] made = new Thread[1];
+        Thread off = SHUTTING_DOWN.computeIfAbsent(instance.name(), avd -> made[0] = Thread.ofPlatform()
+                .daemon(false).name("kept-power-off-" + avd).unstarted(() -> {
+                    try {
+                        shutDown(instance);
+                    } finally {
+                        SHUTTING_DOWN.remove(avd, Thread.currentThread());
+                    }
+                }));
+        // Started once stored, so its own removal always finds it.
+        if (off == made[0]) off.start();
+        return true;
+    }
+
+    /** The power-off running for each kept device, by AVD. */
+    private static final Map<String, Thread> SHUTTING_DOWN = new ConcurrentHashMap<>();
+
+    static boolean shutDown(String avd, int port, Path adb, Host host, Fleet fleet) {
+        String serial = "emulator-" + port;
+        long end = host.nanoTime() + SHUT_DOWN.toNanos();
+        try {
+            // A hung Android may never answer: its answer is not waited for long, the wait below decides.
+            host.run(POWER_OFF, List.of(adb.toString(), "-s", serial, "shell", "reboot", "-p"));
+            while (fleet.running(avd).contains(port)) {
+                if (host.nanoTime() >= end) {
+                    Diag.log("[Kept] " + avd + " still runs " + SHUT_DOWN.toSeconds() + " s after its power-off: killed");
+                    host.run(READ, List.of(adb.toString(), "-s", serial, "emu", "kill"));
+                    return false;
+                }
+                host.pause(POLL);
+            }
+            return true;
+        } catch (IOException e) {
+            Diag.log("[Kept] " + avd + " was not powered off: " + e.getMessage());
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /** How long a kept device is given to power itself off before its emulator is killed. */
+    static final Duration SHUT_DOWN = Duration.ofSeconds(60);
+    private static final Duration POLL = Duration.ofSeconds(1);
+    private static final Duration POWER_OFF = Duration.ofSeconds(10);
 
     /**
      * How {@code recipe}'s AVD on this PC differs from this PC's memory and cores {@code pc}: each a phrase, empty when
@@ -156,29 +250,77 @@ public final class ReferenceBoot {
      * checks nothing: it is the start a stopped instance's row offers, as a plain AVD's is.
      */
     public static boolean launch(ReferenceDevice recipe, List<String> command, Consumer<String> progress) {
+        return start(recipe, "The reference device " + recipe.displayName(), command,
+                tools -> windowScale(ReferenceBuild.avdFolder(tools.avdHome(), recipe), ThisPc.settings().scale(),
+                        Host.REAL), progress);
+    }
+
+    /**
+     * Starts {@code command}, kept device {@code device}'s start command ({@link #keptCommand}), as {@link #launch}
+     * starts a reference's, this PC's settings written into it first ({@link #prepareKept}); whether it started.
+     */
+    public static boolean launchKept(KeptDevice device, List<String> command, Consumer<String> progress) {
+        Optional<ReferenceDevice> recipe = device.recipe();
+        if (recipe.isEmpty()) {
+            failed(progress, device.shownName() + " is on " + device.reference() + " v" + device.on()
+                    + ", which this BotMaker does not know");
+            return false;
+        }
+        try {
+            // A start right after a stop waits for that power-off to end, so its kill can never reach this boot.
+            Thread off = SHUTTING_DOWN.get(device.avd());
+            if (off != null) off.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        // Its files are written before the boot: never under one that runs.
+        if (!Fleet.REAL.running(device.avd()).isEmpty()) {
+            failed(progress, device.shownName() + " already runs");
+            return false;
+        }
+        return start(recipe.get(), device.shownName(), command, tools -> prepareKept(tools.avdHome(), recipe.get(),
+                device, ThisPc.settings(), Host.REAL), progress);
+    }
+
+    /** What is written into an AVD's folder before its start. */
+    private interface Prepare {
+        void into(Tools tools) throws IOException;
+    }
+
+    /**
+     * Starts {@code command} on {@code recipe}'s pinned build, {@code prepare} written first, {@code what} the device as
+     * a sentence names it. The start holds {@link #AVD}'s read lock: no rebuild or kept device's delete runs between the
+     * files written and the emulator spawned.
+     */
+    private static boolean start(ReferenceDevice recipe, String what, List<String> command, Prepare prepare,
+                                 Consumer<String> progress) {
         Optional<Tools> tools = pinned(recipe, progress);
         if (tools.isEmpty() || command.isEmpty() || !command.getFirst().equals(tools.get().emulator().toString())) {
-            if (tools.isPresent()) failed(progress, "Not the reference's own emulator: " + command);
+            if (tools.isPresent()) failed(progress, "Not the pinned emulator of " + what + ": " + command);
             return false;
         }
         try {
             AVD.readLock().lockInterruptibly();
             try {
-                windowScale(tools.get().avdHome(), recipe, ThisPc.settings().scale(), Host.REAL);
-            } catch (IOException unwritten) {
-                // the window opens at the emulator's own size: no reason to refuse the start
-                Diag.log("[Reference] window scale not written: " + unwritten.getMessage());
+                try {
+                    prepare.into(tools.get());
+                } catch (IOException unwritten) {
+                    // the device starts on the settings it had: no reason to refuse the start
+                    Diag.log("[Reference] this PC's settings not written into " + what + " before its start: "
+                            + unwritten.getMessage());
+                }
+                Host.REAL.start(command, startEnv(tools.get(), command, AvdPlatform::portFree));
+                return true;
             } finally {
                 AVD.readLock().unlock();
             }
-            Host.REAL.start(command, startEnv(tools.get(), command, AvdPlatform::portFree));
-            return true;
         } catch (IOException e) {
-            failed(progress, "The reference device did not start: " + e.getMessage());
+            failed(progress, what + " did not start: " + e.getMessage());
             return false;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            failed(progress, "The reference device's start was stopped");
+            failed(progress, "The start of " + what + " was stopped");
             return false;
         }
     }
@@ -356,7 +498,7 @@ public final class ReferenceBoot {
         try {
             Tools tools = new Tools(sdk, null, null, emulator, adb, avdHome, port, EmulatorGrpc.portFor(port));
             progress.accept("Starting the reference device " + recipe.displayName() + "…");
-            windowScale(avdHome, recipe, pc.scale(), host);
+            windowScale(ReferenceBuild.avdFolder(avdHome, recipe), pc.scale(), host);
             Started started = host.start(command(emulator, recipe, snapshot, port, pc), tools.env());
             Attempt result = null;
             try {
