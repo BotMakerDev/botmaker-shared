@@ -10,6 +10,7 @@ import com.botmaker.shared.emulator.reference.ReferenceBuild.Host;
 import com.botmaker.shared.platform.Os;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -73,6 +74,34 @@ public final class KeptDevices {
         } catch (IOException unread) {
             Diag.log("[Kept] the AVD home was not listed: " + unread.getMessage());
             return List.of();
+        }
+    }
+
+    /** Whether {@code device} runs now. It asks adb, so never on a UI thread. */
+    public static boolean running(KeptDevice device) {
+        return !ReferenceBoot.Fleet.REAL.running(device.avd()).isEmpty();
+    }
+
+    /**
+     * The bytes {@code device}'s folder holds, a reflinked block counted whole: the most it takes on disk; 0 when it
+     * was not read.
+     */
+    public static long diskUse(KeptDevice device) {
+        return diskUse(device.folder(AndroidSdk.avdHome()));
+    }
+
+    static long diskUse(Path folder) {
+        if (!Files.isDirectory(folder)) return 0;
+        try (Stream<Path> walk = Files.walk(folder)) {
+            return walk.filter(Files::isRegularFile).mapToLong(file -> {
+                try {
+                    return Files.size(file);
+                } catch (IOException gone) {
+                    return 0;
+                }
+            }).sum();
+        } catch (IOException | UncheckedIOException unread) {
+            return 0;
         }
     }
 

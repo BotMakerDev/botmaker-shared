@@ -14,6 +14,8 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **What a window shows of a kept device** (2026-12-08): `KeptDevices.running` (whether it is up, by adb) and
+  `KeptDevices.diskUse` (its folder's bytes, a reflinked block counted whole).
 - **A kept device is upgraded in place to a newer version of its recipe** (2026-12-08). `KeptUpgrade.to` moves a
   running kept device to the newer version of the same reference: the frozen packages (Play services, the Play Store,
   WebView) it has older than the newer reference are pulled from a copy of it (`pm path`, `adb pull`) and installed

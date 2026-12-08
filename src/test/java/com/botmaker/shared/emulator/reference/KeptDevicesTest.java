@@ -38,6 +38,17 @@ class KeptDevicesTest {
     @TempDir
     Path home;
 
+    /** Its disk use is every file of its folder; a folder that is gone uses nothing. */
+    @Test
+    void diskUseCountsEveryFileOfTheFolder() throws IOException {
+        Path folder = Files.createDirectories(home.resolve("x_kept1.avd/sub"));
+        Files.write(folder.resolve("a.img"), new byte[300]);
+        Files.write(folder.getParent().resolve("b.img"), new byte[200]);
+
+        assertEquals(500, KeptDevices.diskUse(folder.getParent()));
+        assertEquals(0, KeptDevices.diskUse(home.resolve("gone.avd")));
+    }
+
     @Test
     void aKeptDeviceIsTheReferenceFolderCopiedWithoutItsSnapshots() throws IOException {
         built();
