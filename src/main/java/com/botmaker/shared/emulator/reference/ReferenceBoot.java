@@ -157,6 +157,11 @@ public final class ReferenceBoot {
     /** The power-off running for each kept device, by AVD. */
     private static final Map<String, Thread> SHUTTING_DOWN = new ConcurrentHashMap<>();
 
+    /** Whether kept device {@code avd} is being powered off ({@link #powerOff}). */
+    static boolean poweringOff(String avd) {
+        return SHUTTING_DOWN.containsKey(avd);
+    }
+
     static boolean shutDown(String avd, int port, Path adb, Host host, Fleet fleet) {
         String serial = "emulator-" + port;
         long end = host.nanoTime() + SHUT_DOWN.toNanos();

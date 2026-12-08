@@ -55,6 +55,18 @@ final class KeptRepair {
      */
     static Repaired repair(ReferenceDevice recipe, Tools tools, Host host, Path folder)
             throws IOException, InterruptedException {
+        // The fingerprint copied with the folder, which an upgrade in place rewrites for its new version.
+        Optional<Fingerprint> built = host.read(folder.resolve(ReferenceBuild.FINGERPRINT_FILE))
+                .flatMap(Fingerprint::fromJson);
+        return repair(recipe, tools, host, built);
+    }
+
+    /**
+     * {@link #repair(ReferenceDevice, Tools, Host, Path)} against {@code built}, the fingerprint of {@code recipe}'s
+     * reference: what its WebView is held to, none when it is not known.
+     */
+    static Repaired repair(ReferenceDevice recipe, Tools tools, Host host, Optional<Fingerprint> built)
+            throws IOException, InterruptedException {
         Spawn.Completed read = host.run(READ, ReferenceBuild.shell(tools, Fingerprint.readScript(recipe)));
         if (read == null || !read.ok()) {
             throw new IOException("The device's values were not read: " + ReferenceBuild.said(read));
@@ -91,9 +103,6 @@ final class KeptRepair {
         GooglePlay play = recipe.play();
         version("Play services", now.playServices(), play.playServices(), wentUp, left);
         version("the Play Store", now.playStore(), play.playStore(), wentUp, left);
-        // The fingerprint copied with the folder, which an upgrade in place rewrites for its new version.
-        Optional<Fingerprint> built = host.read(folder.resolve(ReferenceBuild.FINGERPRINT_FILE))
-                .flatMap(Fingerprint::fromJson);
         if (built.isPresent()) version("WebView", now.webView(), built.get().webView(), wentUp, left);
         if (!now.locale().equalsIgnoreCase(recipe.locale())) {
             left.add("the locale is " + now.locale() + ", the reference's " + recipe.locale() + ": not set back");

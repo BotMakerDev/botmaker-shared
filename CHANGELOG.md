@@ -14,6 +14,12 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A kept device is upgraded in place to a newer version of its recipe** (2026-12-08). `KeptUpgrade.to` moves a
+  running kept device to the newer version of the same reference: the frozen packages (Play services, the Play Store,
+  WebView) it has older than the newer reference are pulled from a copy of it (`pm path`, `adb pull`) and installed
+  over its own (`adb install -r`), the newer recipe's values set, then the newer reference's fingerprint and the
+  version it is on written in its folder. Nothing is wiped. Another system image or renderer, or an older version, is
+  refused, and a failed step leaves the recorded version as it was.
 - **A kept device's drift is set back after its boot** (2026-12-08). Once a kept device has booted, `KeptRepair`
   reads it against the recipe version it is on: each recipe setting that moved is set back by the command the build
   uses, display overrides are reset and Google Play is turned off again. A version that went up (Play services, the
