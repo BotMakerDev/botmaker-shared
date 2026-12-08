@@ -14,6 +14,14 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **Kept devices: writable copies of a reference device that keep their state** (2026-12-08, spec
+  `2026-12-08-kept-devices-design.md`). `KeptDevices.make` copies a built reference AVD's folder into
+  `<reference AVD>_kept<N>.avd`, with the lowest free N. On Linux it uses `cp -a --reflink=auto`. The snapshots,
+  locks and per-boot files are left out. Every path in its ini files is rewritten to its own folder, and this
+  PC's memory and cores are written into its `config.ini`. `botmaker-kept.json` records its origin. The copy is
+  made in a `.kept-tmp-` folder and renamed once whole, so a half copy never lists; the next make removes it.
+  A make is refused when the reference is not built or a copy of it runs. `list`, `keptOf` and `delete`
+  complete the set, and `delete` refuses while the device runs. Nothing boots one yet.
 - **A plugin reloaded no longer leaves a 63 MB OpenCV copy in `/tmp`** (2026-12-07): a second class loader of
   one JVM cannot load the cached library at its path, and used to fall back to OpenPnP's `loadLocally`. That copy
   was deleted only on a clean exit, and 34 piled up in one day on a tmpfs. It now loads the cached file under a
