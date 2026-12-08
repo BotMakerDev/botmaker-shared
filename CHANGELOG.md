@@ -14,6 +14,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A kept device's drift is set back after its boot** (2026-12-08). Once a kept device has booted, `KeptRepair`
+  reads it against the recipe version it is on: each recipe setting that moved is set back by the command the build
+  uses, display overrides are reset and Google Play is turned off again. A version that went up (Play services, the
+  Play Store, WebView) is only noted, never uninstalled; the locale and time zone are noted when they moved. Accounts,
+  games and their data are never touched. Each line goes to the start's log.
 - **A kept device boots and lists as a place** (2026-12-08). `AvdPlatform` lists a kept device once, under its own
   AVD name, and starts it cold and writable on its recipe's pinned emulator build (`ReferenceBoot.keptCommand`:
   `-no-snapshot`, never `-read-only`). Before the start, this PC's memory and cores go into its `config.ini` and the

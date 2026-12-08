@@ -252,7 +252,7 @@ public final class ReferenceBoot {
     public static boolean launch(ReferenceDevice recipe, List<String> command, Consumer<String> progress) {
         return start(recipe, "The reference device " + recipe.displayName(), command,
                 tools -> windowScale(ReferenceBuild.avdFolder(tools.avdHome(), recipe), ThisPc.settings().scale(),
-                        Host.REAL), progress);
+                        Host.REAL), progress).isPresent();
     }
 
     /**
@@ -279,26 +279,80 @@ public final class ReferenceBoot {
             failed(progress, device.shownName() + " already runs");
             return false;
         }
-        return start(recipe.get(), device.shownName(), command, tools -> prepareKept(tools.avdHome(), recipe.get(),
-                device, ThisPc.settings(), Host.REAL), progress);
+        Optional<Launched> launched = start(recipe.get(), device.shownName(), command, tools -> prepareKept(
+                tools.avdHome(), recipe.get(), device, ThisPc.settings(), Host.REAL), progress);
+        launched.ifPresent(up -> repairOnceBooted(recipe.get(), device, up, progress));
+        return launched.isPresent();
     }
+
+    /**
+     * Once {@code launched} has booted, its drift set back ({@link KeptRepair}), each line said through
+     * {@code progress}; in the background, since a start returns at once.
+     */
+    private static void repairOnceBooted(ReferenceDevice recipe, KeptDevice device, Launched launched,
+                                         Consumer<String> progress) {
+        if (launched.tools().port() <= 0) {
+            Diag.log("[Kept] " + device.avd() + "'s start names no console port: its drift is not repaired");
+            return;
+        }
+        Thread repair = Thread.ofPlatform().daemon().name("kept-repair-" + device.avd()).unstarted(() -> {
+            Tools tools = launched.tools();
+            try {
+                if (!ReferenceBuild.waitForBoot(tools, Host.REAL, launched.started(), BOOT)) {
+                    Diag.log("[Kept] " + device.avd() + " did not finish booting: its drift is not repaired");
+                    return;
+                }
+                KeptRepair.Repaired repaired = KeptRepair.repair(recipe, tools, Host.REAL,
+                        device.folder(tools.avdHome()));
+                for (String line : repaired.lines()) {
+                    Diag.log("[Kept] " + device.avd() + ": " + line);
+                    progress.accept(device.shownName() + ": " + line);
+                }
+            } catch (IOException | RuntimeException unread) {
+                Diag.log("[Kept] " + device.avd() + " not repaired: " + unread);
+                progress.accept(device.shownName() + " not repaired: " + unread.getMessage());
+            } catch (InterruptedException e) {
+                Diag.log("[Kept] the repair of " + device.avd() + " was stopped");
+                Thread.currentThread().interrupt();
+            } finally {
+                REPAIRING.remove(device.avd(), Thread.currentThread());
+            }
+        });
+        REPAIRING.put(device.avd(), repair);
+        repair.start();
+    }
+
+    /**
+     * Waits until the drift repair after {@code avd}'s last start has ended ({@link #launchKept}): a run takes a kept
+     * device only once it is repaired, since a repair may restart System UI or recreate the game's activity.
+     */
+    public static void awaitRepair(String avd) throws InterruptedException {
+        Thread repair = REPAIRING.get(avd);
+        if (repair != null) repair.join();
+    }
+
+    /** The drift repair under way after each kept device's start, by AVD name. */
+    private static final Map<String, Thread> REPAIRING = new ConcurrentHashMap<>();
 
     /** What is written into an AVD's folder before its start. */
     private interface Prepare {
         void into(Tools tools) throws IOException;
     }
 
+    /** A started emulator and the tools that reach it on its own console port. */
+    private record Launched(Tools tools, Started started) {}
+
     /**
      * Starts {@code command} on {@code recipe}'s pinned build, {@code prepare} written first, {@code what} the device as
      * a sentence names it. The start holds {@link #AVD}'s read lock: no rebuild or kept device's delete runs between the
      * files written and the emulator spawned.
      */
-    private static boolean start(ReferenceDevice recipe, String what, List<String> command, Prepare prepare,
-                                 Consumer<String> progress) {
+    private static Optional<Launched> start(ReferenceDevice recipe, String what, List<String> command,
+                                            Prepare prepare, Consumer<String> progress) {
         Optional<Tools> tools = pinned(recipe, progress);
         if (tools.isEmpty() || command.isEmpty() || !command.getFirst().equals(tools.get().emulator().toString())) {
             if (tools.isPresent()) failed(progress, "Not the pinned emulator of " + what + ": " + command);
-            return false;
+            return Optional.empty();
         }
         try {
             AVD.readLock().lockInterruptibly();
@@ -310,18 +364,30 @@ public final class ReferenceBoot {
                     Diag.log("[Reference] this PC's settings not written into " + what + " before its start: "
                             + unwritten.getMessage());
                 }
-                Host.REAL.start(command, startEnv(tools.get(), command, AvdPlatform::portFree));
-                return true;
+                Started started = Host.REAL.start(command, startEnv(tools.get(), command, AvdPlatform::portFree));
+                OptionalInt port = portOf(command);
+                return Optional.of(new Launched(port.isPresent() ? tools.get().onPort(port.getAsInt()) : tools.get(),
+                        started));
             } finally {
                 AVD.readLock().unlock();
             }
         } catch (IOException e) {
-            failed(progress, what + " did not start: " + e.getMessage());
-            return false;
+            return failed(progress, what + " did not start: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            failed(progress, "The start of " + what + " was stopped");
-            return false;
+            return failed(progress, "The start of " + what + " was stopped");
+        }
+    }
+
+    /** The console port {@code command} names after {@code -port}; empty when it names none. */
+    static OptionalInt portOf(List<String> command) {
+        int at = command.indexOf("-port");
+        if (at < 0 || at + 1 >= command.size()) return OptionalInt.empty();
+        try {
+            int port = Integer.parseInt(command.get(at + 1));
+            return port > 0 ? OptionalInt.of(port) : OptionalInt.empty();
+        } catch (NumberFormatException notAPort) {
+            return OptionalInt.empty();
         }
     }
 
@@ -331,14 +397,8 @@ public final class ReferenceBoot {
      * emulator keeps its own default rather than wipe another copy's files. Pure but for {@code free}.
      */
     static Map<String, String> startEnv(Tools tools, List<String> command, IntPredicate free) {
-        int at = command.indexOf("-port");
-        if (at < 0 || at + 1 >= command.size()) return tools.env();
-        try {
-            int port = Integer.parseInt(command.get(at + 1));
-            return port > 0 && free.test(port) ? tools.onPort(port).env() : tools.env();
-        } catch (NumberFormatException notAPort) {
-            return tools.env();
-        }
+        OptionalInt port = portOf(command);
+        return port.isPresent() && free.test(port.getAsInt()) ? tools.onPort(port.getAsInt()).env() : tools.env();
     }
 
     /**
