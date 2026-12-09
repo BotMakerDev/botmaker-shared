@@ -24,10 +24,14 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -889,12 +893,68 @@ public final class AdbDevice implements AutoCloseable {
      */
     static final String FOCUS = "dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'";
 
-    /** Android's own dialog in focus over the app ({@link SystemDialog}), or empty, also when the shell fails. */
+    /**
+     * Android's own dialog in focus over the app ({@link SystemDialog}), or empty, also when the shell fails. Read
+     * {@link #aside}: an input to a hung app holds the held shell until Android has put up "isn't responding" over
+     * it, so a look through that shell saw the dialog only once it no longer mattered (2026-12-10).
+     */
     public Optional<SystemDialog.Shown> systemDialog() {
         try {
-            return SystemDialog.over(shell(FOCUS));
+            return SystemDialog.over(aside(FOCUS));
         } catch (Exception e) {
             return Optional.empty();
+        }
+    }
+
+    /** A tap at ({@code x},{@code y}) {@link #aside}: what answers a dialog while an input waits on a hung app. */
+    public void tapAside(int x, int y) {
+        aside("input tap " + x + " " + y);
+    }
+
+    /** A key event {@link #aside}, as {@link #tapAside}. */
+    public void keyAside(int keyCode) {
+        aside("input keyevent " + keyCode);
+    }
+
+    /** How long a command {@link #aside} may go unanswered. */
+    private static final Duration ASIDE_DEADLINE = Duration.ofSeconds(10);
+    private static final ExecutorService ASIDE = Executors.newVirtualThreadPerTaskExecutor();
+
+    /**
+     * One command on a stream of its own, beside the held shell, given up after {@link #ASIDE_DEADLINE}: its stream
+     * is then closed, this connection kept.
+     */
+    public String aside(String command) {
+        AdbStream stream;
+        try {
+            stream = dadb.open("exec:" + command);
+        } catch (Exception e) {
+            throw new RuntimeException("shell '" + commandName(command) + "' failed aside on " + endpoint() + ": "
+                    + e.getMessage(), e);
+        }
+        CompletableFuture<String> run = CompletableFuture.supplyAsync(() -> {
+            try {
+                return stream.getSource().readUtf8();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }, ASIDE);
+        try {
+            return run.get(ASIDE_DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("shell '" + commandName(command) + "' on " + endpoint() + " was interrupted", e);
+        } catch (ExecutionException | TimeoutException e) {
+            throw new RuntimeException("shell '" + commandName(command) + "' failed aside on " + endpoint() + ": "
+                    + (e instanceof TimeoutException ? "unanswered for " + ASIDE_DEADLINE.toSeconds() + " s"
+                    : e.getCause().getMessage()), e);
+        } finally {
+            // Closed however it went: one left open on a device that no longer answers would pile up.
+            try {
+                stream.close();
+            } catch (Exception ignored) {
+                // already gone
+            }
         }
     }
 

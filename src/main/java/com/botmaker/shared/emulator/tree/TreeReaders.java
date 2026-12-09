@@ -5,6 +5,7 @@ package com.botmaker.shared.emulator.tree;
 
 import com.botmaker.shared.emulator.AdbDevice;
 
+import java.io.File;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Optional;
@@ -23,6 +24,30 @@ public final class TreeReaders {
     /** The reader for {@code device}. Starts nothing until the first {@link TreeReader#read()}; never throws. */
     public static TreeReader open(AdbDevice device) {
         return open(TreeDevice.of(device), START_TIMEOUT);
+    }
+
+    /**
+     * One {@code uiautomator dump} of {@code device} through {@link AdbDevice#aside}, never the held shell: how a
+     * dialog over a hung app is read while an input to that app still holds the held one (2026-12-10). Empty when
+     * the dump fails.
+     */
+    public static Optional<UiTree> dumpAside(AdbDevice device) {
+        return new DumpReader(new TreeDevice() {
+            @Override
+            public String shell(String command) {
+                return device.aside(command);
+            }
+
+            @Override
+            public boolean push(File file, String remotePath) {
+                throw new UnsupportedOperationException("a dump pushes nothing");
+            }
+
+            @Override
+            public Channel exec(String command) {
+                throw new UnsupportedOperationException("a dump starts nothing");
+            }
+        }).read();
     }
 
     static TreeReader open(TreeDevice device, Duration startTimeout) {

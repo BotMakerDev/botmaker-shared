@@ -14,6 +14,10 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **Android's dialogs are read and answered beside the held shell** (2026-12-10): `AdbDevice.systemDialog()` reads on
+  a stream of its own, capped at 10 s and closed after, `tapAside`/`keyAside` press the same way and
+  `TreeReaders.dumpAside` dumps the tree so, so an input that waits on a hung app no longer hides its "isn't
+  responding".
 - **What a window shows of a kept device** (2026-12-08): `KeptDevices.running` (whether it is up, by adb) and
   `KeptDevices.diskUse` (its folder's bytes, a reflinked block counted whole).
 - **A kept device is upgraded in place to a newer version of its recipe** (2026-12-08). `KeptUpgrade.to` moves a
