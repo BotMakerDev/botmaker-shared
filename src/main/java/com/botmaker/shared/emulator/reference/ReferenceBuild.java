@@ -146,6 +146,8 @@ public final class ReferenceBuild {
         Optional<Path> adb = AndroidSdk.adb();
         if (adb.isEmpty()) return new Failed("The Android SDK's platform-tools are not installed");
         Objects.requireNonNull(progress, "progress");
+        // A build formats the data disk and writes its snapshot: never on a host disk that is nearly full.
+        if (HostDisk.check(AndroidSdk.avdHome()) instanceof HostDisk.Full full) return new Failed(full.words());
         // The recipe's own emulator build, never Android Studio's: an update there must not move the pixels.
         progress.accept(BuildStep.FETCH_EMULATOR);
         Path emulator;

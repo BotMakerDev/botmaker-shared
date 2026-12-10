@@ -245,6 +245,7 @@ public final class ReferenceBoot {
      */
     public static Optional<EmulatorInstance> boot(ReferenceDevice recipe, String snapshot, Consumer<String> progress) {
         Optional<PcSettings> pc = ThisPc.read();
+        if (!roomFor(AndroidSdk.avdHome(), progress)) return Optional.empty();
         return pinned(recipe, progress).flatMap(tools -> boot(recipe, snapshot, pc, progress, tools.sdk(),
                 tools.emulator(), tools.adb(), tools.avdHome(), Host.REAL, Fleet.REAL));
     }
@@ -359,6 +360,7 @@ public final class ReferenceBoot {
             if (tools.isPresent()) failed(progress, "Not the pinned emulator of " + what + ": " + command);
             return Optional.empty();
         }
+        if (!roomFor(tools.get().avdHome(), progress)) return Optional.empty();
         try {
             AVD.readLock().lockInterruptibly();
             try {
@@ -382,6 +384,23 @@ public final class ReferenceBoot {
             Thread.currentThread().interrupt();
             return failed(progress, "The start of " + what + " was stopped");
         }
+    }
+
+    /**
+     * Whether the disk holding {@code avdHome} has room for one more start ({@link HostDisk}): a full one refuses, said
+     * to {@code progress}; a low one is said and goes on.
+     */
+    static boolean roomFor(Path avdHome, Consumer<String> progress) {
+        HostDisk.Room room = HostDisk.check(avdHome);
+        switch (room) {
+            case HostDisk.Full full -> {
+                failed(progress, full.words());
+                return false;
+            }
+            case HostDisk.Low low -> progress.accept(low.words());
+            case HostDisk.Roomy ignored -> { }
+        }
+        return true;
     }
 
     /** The console port {@code command} names after {@code -port}; empty when it names none. */
