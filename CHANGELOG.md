@@ -19,6 +19,9 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
   v1 with 512 GB, sparse, and the newest version. v1 writes no key and keeps the emulator's 10 GB, which cannot grow.
   A kept device is never moved in place to a version whose disk is another size (`KeptUpgrade`), and its disk use
   counts the blocks written (`du`), not a sparse file's length.
+- **A start is refused while the host disk is nearly full** (2026-12-10): `HostDisk` reads the AVDs' disk before a
+  reference boot, a launch, a kept start and a build; under 10 GB free it refuses, under 50 GB it says so, naming the
+  three devices whose qcow2 holds the most.
 - **Android's dialogs are read and answered beside the held shell** (2026-12-10): `AdbDevice.systemDialog()` reads on
   a stream of its own, capped at 10 s and closed after, `tapAside`/`keyAside` press the same way and
   `TreeReaders.dumpAside` dumps the tree so, so an input that waits on a hung app no longer hides its "isn't
