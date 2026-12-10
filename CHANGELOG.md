@@ -14,6 +14,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **Reference v2, a 512 GB data disk** (2026-12-10, spec `2026-12-10-reference-data-disk-design.md`): a recipe names
+  its data disk (`ReferenceDevice.dataDiskGb`), which `AvdIni` writes as `disk.dataPartition.size`; `ANDROID_34_V2` is
+  v1 with 512 GB, sparse, and the newest version. v1 writes no key and keeps the emulator's 10 GB, which cannot grow.
+  A kept device is never moved in place to a version whose disk is another size (`KeptUpgrade`), and its disk use
+  counts the blocks written (`du`), not a sparse file's length.
 - **Android's dialogs are read and answered beside the held shell** (2026-12-10): `AdbDevice.systemDialog()` reads on
   a stream of its own, capped at 10 s and closed after, `tapAside`/`keyAside` press the same way and
   `TreeReaders.dumpAside` dumps the tree so, so an input that waits on a hung app no longer hides its "isn't

@@ -37,7 +37,7 @@ class KeptUpgradeTest {
     /** v2 of the same image: newer Play services and WebView, the same Play Store. */
     private static final ReferenceDevice V2 = new ReferenceDevice(V1.id(), 2, V1.images(), V1.emulator(), V1.screen(),
             V1.ramMb(), V1.cores(), V1.gpu(), V1.locale(), V1.timezone(), V1.settings(),
-            new GooglePlay("26.50.10", V1.play().playStore()));
+            new GooglePlay("26.50.10", V1.play().playStore()), V1.dataDiskGb());
     private static final String V1_READ = ReferenceBuildTest.readBack(false);
     private static final String V2_READ = V1_READ
             .replace("versionName=26.46.33 (190800-1025939565)", "versionName=26.50.10 (190800-1)")
@@ -82,13 +82,18 @@ class KeptUpgradeTest {
         KeptDevice device = made(V1);
         FakeHost host = new FakeHost();
         ReferenceDevice otherImage = new ReferenceDevice(V2.id(), 2, Map.of(), V2.emulator(), V2.screen(),
-                V2.ramMb(), V2.cores(), V2.gpu(), V2.locale(), V2.timezone(), V2.settings(), V2.play());
+                V2.ramMb(), V2.cores(), V2.gpu(), V2.locale(), V2.timezone(), V2.settings(), V2.play(), V2.dataDiskGb());
 
         Upgrade image = KeptUpgrade.to(device, V1, otherImage, kept(), noCopy(), home, host, s -> {});
         Upgrade renderer = KeptUpgrade.to(device, V1, V2.drawnBy(Gpu.HOST), kept(), noCopy(), home, host, s -> {});
+        // v2's 512 GB disk: a device made on v1's 10 GB keeps it, so it is never moved there in place.
+        ReferenceDevice largerDisk = new ReferenceDevice(V2.id(), 2, V2.images(), V2.emulator(), V2.screen(),
+                V2.ramMb(), V2.cores(), V2.gpu(), V2.locale(), V2.timezone(), V2.settings(), V2.play(), 512);
+        Upgrade disk = KeptUpgrade.to(device, V1, largerDisk, kept(), noCopy(), home, host, s -> {});
 
         assertTrue(assertInstanceOf(Upgrade.Refused.class, image).why().contains("system image"), image.toString());
         assertTrue(assertInstanceOf(Upgrade.Refused.class, renderer).why().contains("draws"), renderer.toString());
+        assertTrue(assertInstanceOf(Upgrade.Refused.class, disk).why().contains("data disk"), disk.toString());
         assertTrue(host.commands.isEmpty(), host.commands.toString());
         assertOnStill(device, 1);
     }

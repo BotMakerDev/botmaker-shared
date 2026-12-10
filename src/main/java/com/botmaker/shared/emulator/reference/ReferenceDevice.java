@@ -33,10 +33,13 @@ import java.util.Optional;
  * @param timezone    the time zone, an IANA id
  * @param settings    the Android settings it holds, each read back before the snapshot is saved
  * @param play        the Google Play versions it holds, Play itself disabled after they are reached
+ * @param dataDiskGb  the cap of its data disk ({@code /data}), in gigabytes, formatted once at the build and never
+ *                    grown after (spec {@code 2026-12-10-reference-data-disk-design.md}); a sparse disk, so the host
+ *                    stores only what Android writes. {@code 0} is the emulator's default, 10 GB, which v1 keeps
  */
 public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> images, EmulatorBuild emulator,
                               Screen screen, int ramMb, int cores, Gpu gpu, String locale, String timezone,
-                              List<DeviceSetting> settings, GooglePlay play) {
+                              List<DeviceSetting> settings, GooglePlay play, int dataDiskGb) {
 
     public ReferenceDevice {
         Objects.requireNonNull(id, "id");
@@ -51,6 +54,7 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
         Objects.requireNonNull(timezone, "timezone");
         settings = List.copyOf(settings);
         Objects.requireNonNull(play, "play");
+        if (dataDiskGb < 0) throw new IllegalArgumentException("A data disk cannot be negative");
     }
 
     /**
@@ -77,7 +81,7 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
      */
     public ReferenceDevice drawnBy(Gpu gpu) {
         return new ReferenceDevice(id, version, images, emulator, screen, ramMb, cores, gpu, locale, timezone,
-                settings, play);
+                settings, play, dataDiskGb);
     }
 
     /**

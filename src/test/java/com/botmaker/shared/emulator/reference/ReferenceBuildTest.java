@@ -31,7 +31,8 @@ class ReferenceBuildTest {
     /** v1 with a Play newer than its image's, so the build has an update to wait for. */
     static ReferenceDevice laterPlay(ReferenceDevice r) {
         return new ReferenceDevice(r.id(), r.version(), r.images(), r.emulator(), r.screen(), r.ramMb(), r.cores(),
-                r.gpu(), r.locale(), r.timezone(), r.settings(), new ReferenceDevice.GooglePlay("26.46.33", "54.7.11-34"));
+                r.gpu(), r.locale(), r.timezone(), r.settings(), new ReferenceDevice.GooglePlay("26.46.33", "54.7.11-34"),
+                r.dataDiskGb());
     }
     private static final String PACKAGE = "system-images;android-34;google_apis_playstore;x86_64";
 

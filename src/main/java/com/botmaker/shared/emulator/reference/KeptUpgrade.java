@@ -169,6 +169,12 @@ public final class KeptUpgrade {
             return Optional.of(new Upgrade.Refused(name + " cannot be moved in place to " + wanted.displayName()
                     + ", whose system image is another: make a kept device of it"));
         }
+        // The data disk was formatted at its cap when the device was made and never grows: moved, it would claim a
+        // disk it does not have.
+        if (wanted.dataDiskGb() != now.dataDiskGb()) {
+            return Optional.of(new Upgrade.Refused(name + " cannot be moved in place to " + wanted.displayName()
+                    + ", whose data disk is another size: make a kept device of it"));
+        }
         return Optional.empty();
     }
 

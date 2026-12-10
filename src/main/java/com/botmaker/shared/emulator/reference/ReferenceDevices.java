@@ -30,12 +30,23 @@ import static com.botmaker.shared.emulator.reference.DeviceSetting.Namespace.SYS
  */
 public enum ReferenceDevices {
 
+    /** {@link #android34}, its data disk the emulator's default, 10 GB, which cannot grow. */
+    ANDROID_34_V1("android-34-v1", "Android 14 reference, v1", android34(1, 0)),
+
+    /**
+     * {@link #android34} with a 512 GB data disk (spec {@code 2026-12-10-reference-data-disk-design.md}): sparse, so the
+     * host stores only what Android writes, and a game's update never runs out of room.
+     */
+    ANDROID_34_V2("android-34-v2", "Android 14 reference, v2", android34(2, 512)),
+    UNKNOWN("unknown", "Unknown reference", null);
+
     /**
      * Android 14 with Google Play, 1080×1920 at 420 dpi, light, English, UTC (2026-12-06, the user's call). Two of its
      * settings are read back, not written: SystemUI derives {@code navigation_mode} from the {@code navbar} overlay, and
      * {@code ui_night_mode} reaches {@code UiModeManager} only at boot, so the build sets them by their own commands.
      */
-    ANDROID_34_V1("android-34-v1", "Android 14 reference, v1", new ReferenceDevice("android-34", 1,
+    private static ReferenceDevice android34(int version, int dataDiskGb) {
+        return new ReferenceDevice("android-34", version,
             Map.of(CpuAbi.X86_64, new SystemImage(34, "google_apis_playstore", CpuAbi.X86_64, 14),
                     CpuAbi.ARM64_V8A, new SystemImage(34, "google_apis_playstore", CpuAbi.ARM64_V8A, 14)),
             // The sha256s and sizes read from Google's zips on 2026-12-06; Linux on ARM is not served.
@@ -82,8 +93,8 @@ public enum ReferenceDevices {
                     DeviceSetting.of(GLOBAL, "upload_apk_enable", "0")),
             // The image's own Play, disabled at the build (the user's call, 2026-12-06): a brand-new device had not
             // started Play's self-update after 25 minutes, so v1 waits for none.
-            new GooglePlay("23.18.18", "35.6.11-21"))),
-    UNKNOWN("unknown", "Unknown reference", null);
+            new GooglePlay("23.18.18", "35.6.11-21"), dataDiskGb);
+    }
 
     private final String id;
     private final String displayName;

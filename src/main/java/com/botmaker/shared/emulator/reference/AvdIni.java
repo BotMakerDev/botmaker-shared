@@ -7,6 +7,7 @@ import com.botmaker.shared.emulator.CpuAbi;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.Screen;
 import com.botmaker.shared.emulator.reference.ReferenceDevice.SystemImage;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -27,7 +28,7 @@ public final class AvdIni {
         SystemImage image = recipe.image(abi).orElseThrow(() -> new IllegalArgumentException(
                 recipe.displayName() + " has no system image for " + abi.displayName()));
         Screen screen = recipe.screen();
-        return List.of(
+        List<String> lines = new ArrayList<>(List.of(
                 "avd.ini.encoding=UTF-8",
                 "AvdId=" + recipe.avdName(),
                 "avd.ini.displayname=" + recipe.avdName(),
@@ -53,7 +54,11 @@ public final class AvdIni {
                 "hw.camera.back=none",
                 "hw.camera.front=none",
                 "hw.audioInput=no",
-                "fastboot.forceColdBoot=no");
+                "fastboot.forceColdBoot=no"));
+        // The data disk is formatted at the first boot and never grown after: a Play image has no root and Android 14
+        // encrypts /data. With no key the emulator's default, 10 GB, which v1 keeps.
+        if (recipe.dataDiskGb() > 0) lines.add("disk.dataPartition.size=" + recipe.dataDiskGb() + "G");
+        return List.copyOf(lines);
     }
 
     /** The emulator's name for the processor, which differs from Android's for ARM. */

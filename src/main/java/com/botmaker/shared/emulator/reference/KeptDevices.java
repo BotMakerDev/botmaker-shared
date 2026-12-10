@@ -21,6 +21,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -84,7 +85,8 @@ public final class KeptDevices {
 
     /**
      * The bytes {@code device}'s folder holds, a reflinked block counted whole: the most it takes on disk; 0 when it
-     * was not read.
+     * was not read. Blocks written, never a file's length: a v2 device's data disk is a sparse file whose length is its
+     * 512 GB cap (spec {@code 2026-12-10-reference-data-disk-design.md}).
      */
     public static long diskUse(KeptDevice device) {
         return diskUse(device.folder(AndroidSdk.avdHome()));
@@ -92,6 +94,27 @@ public final class KeptDevices {
 
     static long diskUse(Path folder) {
         if (!Files.isDirectory(folder)) return 0;
+        OptionalLong written = writtenBytes(folder);
+        return written.isPresent() ? written.getAsLong() : lengths(folder);
+    }
+
+    /** {@code du}'s count of the blocks {@code folder} holds; empty on Windows or when it did not answer. */
+    private static OptionalLong writtenBytes(Path folder) {
+        if (Os.current().isWindows()) return OptionalLong.empty();
+        try {
+            Spawn.Completed du = Spawn.run(Duration.ofSeconds(10), "du", "-sk", folder.toString());
+            String kb = du.output().strip().split("\\s+", 2)[0];
+            return du.ok() && kb.matches("\\d+") ? OptionalLong.of(Long.parseLong(kb) * 1024) : OptionalLong.empty();
+        } catch (IOException unread) {
+            return OptionalLong.empty();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return OptionalLong.empty();
+        }
+    }
+
+    /** The lengths of every file of {@code folder}: on Windows, where a copy is not sparse anyway. */
+    private static long lengths(Path folder) {
         try (Stream<Path> walk = Files.walk(folder)) {
             return walk.filter(Files::isRegularFile).mapToLong(file -> {
                 try {

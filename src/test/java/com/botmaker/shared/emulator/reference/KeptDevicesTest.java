@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -38,14 +39,23 @@ class KeptDevicesTest {
     @TempDir
     Path home;
 
-    /** Its disk use is every file of its folder; a folder that is gone uses nothing. */
+    /**
+     * Its disk use is what every file of its folder holds, a sparse disk only its written blocks; a folder that is gone
+     * uses nothing.
+     */
     @Test
-    void diskUseCountsEveryFileOfTheFolder() throws IOException {
+    void diskUseCountsWhatEveryFileOfTheFolderHolds() throws IOException {
         Path folder = Files.createDirectories(home.resolve("x_kept1.avd/sub"));
-        Files.write(folder.resolve("a.img"), new byte[300]);
-        Files.write(folder.getParent().resolve("b.img"), new byte[200]);
+        Files.write(folder.resolve("a.img"), new byte[300_000]);
+        Files.write(folder.getParent().resolve("b.img"), new byte[200_000]);
+        try (RandomAccessFile sparse = new RandomAccessFile(folder.resolve("data.img").toFile(), "rw")) {
+            sparse.setLength(1L << 30);
+        }
 
-        assertEquals(500, KeptDevices.diskUse(folder.getParent()));
+        long used = KeptDevices.diskUse(folder.getParent());
+
+        assertTrue(used >= 500_000, "written bytes counted: " + used);
+        assertTrue(used < 10_000_000, "a sparse gigabyte counts only what it holds: " + used);
         assertEquals(0, KeptDevices.diskUse(home.resolve("gone.avd")));
     }
 

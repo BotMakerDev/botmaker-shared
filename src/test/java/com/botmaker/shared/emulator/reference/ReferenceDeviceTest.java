@@ -34,6 +34,24 @@ class ReferenceDeviceTest {
         assertTrue(ini.contains("hw.gpu.mode=swangle_indirect"));
         assertTrue(ini.contains("image.sysdir.1=system-images/android-34/google_apis_playstore/x86_64/"));
         assertTrue(ini.contains("AvdId=BotMaker_android-34_v1"));
+        assertTrue(ini.stream().noneMatch(line -> line.startsWith("disk.dataPartition.size=")),
+                "v1 keeps the emulator's default disk: " + ini);
+    }
+
+    /** v2's data disk is 512 GB, sparse; v2 differs from v1 by its disk and its version only. */
+    @Test
+    void v2HasALargeDataDisk() {
+        ReferenceDevice v2 = ReferenceDevices.ANDROID_34_V2.recipe();
+        List<String> ini = AvdIni.lines(v2, CpuAbi.X86_64, PcSettings.defaults());
+
+        assertTrue(ini.contains("disk.dataPartition.size=512G"), ini::toString);
+        assertTrue(ini.contains("AvdId=BotMaker_android-34_v2"));
+        assertEquals(new ReferenceDevice(V1.id(), 2, V1.images(), V1.emulator(), V1.screen(), V1.ramMb(), V1.cores(),
+                V1.gpu(), V1.locale(), V1.timezone(), V1.settings(), V1.play(), 512), v2);
+        assertEquals(512, v2.drawnBy(Gpu.HOST).dataDiskGb(), "the fast AVD has the same disk");
+        assertEquals(v2.drawnBy(Gpu.HOST), ReferenceDevices.ofAvd("BotMaker_android-34_v2_fast").orElseThrow());
+        assertThrows(IllegalArgumentException.class, () -> new ReferenceDevice(V1.id(), 1, V1.images(), V1.emulator(),
+                V1.screen(), V1.ramMb(), V1.cores(), V1.gpu(), V1.locale(), V1.timezone(), V1.settings(), V1.play(), -1));
     }
 
     @Test
@@ -87,7 +105,7 @@ class ReferenceDeviceTest {
     /** A new bot is given the newest version not deprecated; with every version deprecated, none is offered. */
     @Test
     void deprecatedVersionIsNotOffered() {
-        assertEquals(ReferenceDevices.ANDROID_34_V1, ReferenceDevices.newest());
+        assertEquals(ReferenceDevices.ANDROID_34_V2, ReferenceDevices.newest());
         assertEquals(ReferenceDevices.ANDROID_34_V1,
                 ReferenceDevices.newestOf(List.of(ReferenceDevices.ANDROID_34_V1), ref -> false));
         assertEquals(ReferenceDevices.UNKNOWN,
