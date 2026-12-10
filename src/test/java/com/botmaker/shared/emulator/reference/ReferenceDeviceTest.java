@@ -38,17 +38,20 @@ class ReferenceDeviceTest {
                 "v1 keeps the emulator's default disk: " + ini);
     }
 
-    /** v2's data disk is 512 GB, sparse; v2 differs from v1 by its disk and its version only. */
+    /** v2's data disk is 128 GB, sparse; v2 differs from v1 by its disk and its version only. */
     @Test
     void v2HasALargeDataDisk() {
         ReferenceDevice v2 = ReferenceDevices.ANDROID_34_V2.recipe();
         List<String> ini = AvdIni.lines(v2, CpuAbi.X86_64, PcSettings.defaults());
 
-        assertTrue(ini.contains("disk.dataPartition.size=512G"), ini::toString);
+        assertTrue(ini.contains("disk.dataPartition.size=128G"), ini::toString);
         assertTrue(ini.contains("AvdId=BotMaker_android-34_v2"));
         assertEquals(new ReferenceDevice(V1.id(), 2, V1.images(), V1.emulator(), V1.screen(), V1.ramMb(), V1.cores(),
-                V1.gpu(), V1.locale(), V1.timezone(), V1.settings(), V1.play(), 512), v2);
-        assertEquals(512, v2.drawnBy(Gpu.HOST).dataDiskGb(), "the fast AVD has the same disk");
+                V1.gpu(), V1.locale(), V1.timezone(), V1.settings(), V1.play(), 128), v2);
+        assertEquals(128, v2.drawnBy(Gpu.HOST).dataDiskGb(), "the fast AVD has the same disk");
+        ReferenceDevice smaller = v2.withDataDiskGb(64);
+        assertEquals(v2.avdName(), smaller.avdName(), "a smaller disk is the same AVD");
+        assertTrue(AvdIni.lines(smaller, CpuAbi.X86_64, PcSettings.defaults()).contains("disk.dataPartition.size=64G"));
         assertEquals(v2.drawnBy(Gpu.HOST), ReferenceDevices.ofAvd("BotMaker_android-34_v2_fast").orElseThrow());
         assertThrows(IllegalArgumentException.class, () -> new ReferenceDevice(V1.id(), 1, V1.images(), V1.emulator(),
                 V1.screen(), V1.ramMb(), V1.cores(), V1.gpu(), V1.locale(), V1.timezone(), V1.settings(), V1.play(), -1));

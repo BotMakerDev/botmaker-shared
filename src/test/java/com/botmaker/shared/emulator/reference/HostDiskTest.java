@@ -11,6 +11,7 @@ import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.OptionalInt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -62,6 +63,26 @@ class HostDiskTest {
     void missingHomeNamesNobody(@TempDir Path home) {
         HostDisk.Full full = assertInstanceOf(HostDisk.Full.class, HostDisk.check(home.resolve("gone"), GB));
         assertEquals(List.of(), full.heaviest());
+    }
+
+    /**
+     * The data disk a build makes: the recipe's 128 GB with 1.2 times it free plus room to boot, else half, down to
+     * 32 GB; none below that; the emulator's default (0) needs nothing.
+     */
+    @Test
+    void buildFallsBackToASmallerDataDisk() {
+        assertEquals(163.6, HostDisk.neededToCreate(128) / (double) GB, 0.01, "128 × 1.2 + 10");
+        assertEquals(OptionalInt.of(128), HostDisk.dataDiskGb(128, 846 * GB));
+        assertEquals(OptionalInt.of(128), HostDisk.dataDiskGb(128, HostDisk.neededToCreate(128)));
+        assertEquals(OptionalInt.of(64), HostDisk.dataDiskGb(128, HostDisk.neededToCreate(128) - 1));
+        assertEquals(OptionalInt.of(32), HostDisk.dataDiskGb(128, 60 * GB));
+        assertEquals(OptionalInt.empty(), HostDisk.dataDiskGb(128, 40 * GB));
+        assertEquals(OptionalInt.of(0), HostDisk.dataDiskGb(0, GB));
+        assertEquals(OptionalInt.of(16), HostDisk.dataDiskGb(16, 40 * GB), "a recipe under 32 GB keeps its own");
+        assertEquals(OptionalInt.of(32), HostDisk.dataDiskGb(48, 55 * GB), "a size not 32·2^k still reaches 32");
+
+        String words = HostDisk.tooFullToBuild(40 * GB, 128);
+        assertTrue(words.contains("40.0 GB free") && words.contains("32 GB data disk"), words);
     }
 
     /** An AVD folder whose qcow2 holds {@code gb} gigabytes, sparse, with a raw image beside it that is not counted. */

@@ -14,9 +14,11 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
-- **Reference v2, a 512 GB data disk** (2026-12-10, spec `2026-12-10-reference-data-disk-design.md`): a recipe names
+- **Reference v2, a 128 GB data disk** (2026-12-10, spec `2026-12-10-reference-data-disk-design.md`): a recipe names
   its data disk (`ReferenceDevice.dataDiskGb`), which `AvdIni` writes as `disk.dataPartition.size`; `ANDROID_34_V2` is
-  v1 with 512 GB, sparse, and the newest version. v1 writes no key and keeps the emulator's 10 GB, which cannot grow.
+  v1 with 128 GB, sparse, and the newest version. The emulator makes the disk only with 1.2 times its size free, so a
+  build on a PC short of space takes 64 or 32 GB and says so (`HostDisk.dataDiskGb`, `BuildStep.SMALLER_DATA_DISK`),
+  and under about 48 GB free it is refused, saying how much to free. v1 writes no key and keeps the emulator's 10 GB, which cannot grow.
   A kept device is never moved in place to a version whose disk is another size (`KeptUpgrade`), and its disk use
   counts the blocks written (`du`), not a sparse file's length.
 - **A start is refused while the host disk is nearly full** (2026-12-10): `HostDisk` reads the AVDs' disk before a

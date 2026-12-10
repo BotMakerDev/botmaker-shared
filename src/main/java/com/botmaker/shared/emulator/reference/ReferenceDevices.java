@@ -34,10 +34,11 @@ public enum ReferenceDevices {
     ANDROID_34_V1("android-34-v1", "Android 14 reference, v1", android34(1, 0)),
 
     /**
-     * {@link #android34} with a 512 GB data disk (spec {@code 2026-12-10-reference-data-disk-design.md}): sparse, so the
-     * host stores only what Android writes, and a game's update never runs out of room.
+     * {@link #android34} with a 128 GB data disk (spec {@code 2026-12-10-reference-data-disk-design.md}): sparse, so the
+     * host stores only what Android writes, room for three or four of the largest games with their updates. A PC
+     * without the 1.2 times its size free the emulator demands to make it gets 64 or 32 GB ({@link HostDisk}).
      */
-    ANDROID_34_V2("android-34-v2", "Android 14 reference, v2", android34(2, 512)),
+    ANDROID_34_V2("android-34-v2", "Android 14 reference, v2", android34(2, 128)),
     UNKNOWN("unknown", "Unknown reference", null);
 
     /**

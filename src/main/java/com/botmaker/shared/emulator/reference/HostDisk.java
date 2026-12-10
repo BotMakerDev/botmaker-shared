@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.stream.Stream;
 
 /**
@@ -23,6 +25,13 @@ public final class HostDisk {
     static final long FULL_BELOW = 10L << 30;
     /** Below this a start goes on, said. */
     static final long LOW_BELOW = 50L << 30;
+    /**
+     * The emulator creates a data disk only with this many times its size free, sparse though it is (seen 2026-12-10:
+     * "Not enough space to create userdata partition", 2.4 TB asked for a 2 TB disk).
+     */
+    static final double CREATE_FACTOR = 1.2;
+    /** The smallest data disk a build falls back to on a PC short of space. */
+    static final int SMALLEST_DATA_DISK_GB = 32;
     /** How many of the heaviest instances a message names. */
     private static final int NAMED = 3;
 
@@ -74,12 +83,45 @@ public final class HostDisk {
 
     /** The room on the disk holding {@code avdHome}; {@link Roomy} when it cannot be read, never a throw. */
     public static Room check(Path avdHome) {
+        OptionalLong free = free(avdHome);
+        return free.isPresent() ? check(avdHome, free.getAsLong()) : new Roomy();
+    }
+
+    /** The usable bytes of the disk holding {@code avdHome}; empty when they cannot be read, never a throw. */
+    static OptionalLong free(Path avdHome) {
         try {
-            return check(avdHome, Files.getFileStore(Files.exists(avdHome) ? avdHome : avdHome.getParent())
+            return OptionalLong.of(Files.getFileStore(Files.exists(avdHome) ? avdHome : avdHome.getParent())
                     .getUsableSpace());
         } catch (IOException | RuntimeException unread) {
-            return new Roomy();
+            return OptionalLong.empty();
         }
+    }
+
+    /**
+     * The data disk a build makes for a recipe that wants {@code wantedGb}, given {@code freeBytes} free: the wanted
+     * size, else half of it, down to {@value #SMALLEST_DATA_DISK_GB} GB, the largest whose creation still leaves
+     * {@link #FULL_BELOW} free; empty when even the smallest does not fit. The emulator's default (0) stays 0.
+     */
+    static OptionalInt dataDiskGb(int wantedGb, long freeBytes) {
+        if (wantedGb == 0) return OptionalInt.of(0);
+        int smallest = Math.min(wantedGb, SMALLEST_DATA_DISK_GB);
+        for (int gb = wantedGb; ; gb = Math.max(gb / 2, smallest)) {
+            if (freeBytes >= neededToCreate(gb)) return OptionalInt.of(gb);
+            if (gb == smallest) return OptionalInt.empty();
+        }
+    }
+
+    /** The free bytes a build of a {@code gb} data disk needs: the emulator's own demand, then room to boot. */
+    static long neededToCreate(int gb) {
+        return (long) (gb * CREATE_FACTOR * (1L << 30)) + FULL_BELOW;
+    }
+
+    /** Why a build with {@code freeBytes} free is refused: not even the smallest data disk fits. */
+    static String tooFullToBuild(long freeBytes, int wantedGb) {
+        int smallest = Math.min(wantedGb, SMALLEST_DATA_DISK_GB);
+        return "This PC's disk has only " + gb(freeBytes) + " free; building a reference device needs "
+                + gb(neededToCreate(smallest)) + " free, for its " + smallest + " GB data disk, which the emulator "
+                + "makes only with that much room. Delete a device or other files, then build it again.";
     }
 
     /** The room given {@code freeBytes} free, the heaviest read from {@code avdHome}'s AVD folders. */

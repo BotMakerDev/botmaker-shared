@@ -85,6 +85,15 @@ public record ReferenceDevice(String id, int version, Map<CpuAbi, SystemImage> i
     }
 
     /**
+     * The same recipe with a data disk of {@code gb}: what a build makes on a PC with too little free space for the
+     * recipe's own ({@link HostDisk#dataDiskGb}). The AVD keeps its name; nothing else reads the size.
+     */
+    public ReferenceDevice withDataDiskGb(int gb) {
+        return new ReferenceDevice(id, version, images, emulator, screen, ramMb, cores, gpu, locale, timezone,
+                settings, play, gb);
+    }
+
+    /**
      * The Google Play versions a reference holds (2026-12-06, spec {@code 2026-12-06-reference-play-frozen-design.md}).
      * The build lets Play update itself and Play services, with no account signed in, until both are these, then
      * disables Play, so no copy of the reference updates anything however long it runs. Play serves only its newest

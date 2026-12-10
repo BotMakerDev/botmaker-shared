@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
@@ -146,8 +147,23 @@ public final class ReferenceBuild {
         Optional<Path> adb = AndroidSdk.adb();
         if (adb.isEmpty()) return new Failed("The Android SDK's platform-tools are not installed");
         Objects.requireNonNull(progress, "progress");
-        // A build formats the data disk and writes its snapshot: never on a host disk that is nearly full.
-        if (HostDisk.check(AndroidSdk.avdHome()) instanceof HostDisk.Full full) return new Failed(full.words());
+        // A build formats the data disk and writes its snapshot: never on a host disk that is nearly full. The emulator
+        // makes the disk only with 1.2 times its size free, so a PC short of space gets a smaller one.
+        ReferenceDevice made = recipe;
+        OptionalLong free = HostDisk.free(AndroidSdk.avdHome());
+        if (free.isPresent()) {
+            if (HostDisk.check(AndroidSdk.avdHome(), free.getAsLong()) instanceof HostDisk.Full full) {
+                return new Failed(full.words());
+            }
+            OptionalInt disk = HostDisk.dataDiskGb(recipe.dataDiskGb(), free.getAsLong());
+            if (disk.isEmpty()) return new Failed(HostDisk.tooFullToBuild(free.getAsLong(), recipe.dataDiskGb()));
+            if (disk.getAsInt() != recipe.dataDiskGb()) {
+                progress.accept(BuildStep.SMALLER_DATA_DISK);
+                Diag.log("[Reference] " + recipe.avdName() + " gets a " + disk.getAsInt() + " GB data disk, not "
+                        + recipe.dataDiskGb() + " GB: this PC has too little free space");
+                made = recipe.withDataDiskGb(disk.getAsInt());
+            }
+        }
         // The recipe's own emulator build, never Android Studio's: an update there must not move the pixels.
         progress.accept(BuildStep.FETCH_EMULATOR);
         Path emulator;
@@ -163,7 +179,7 @@ public final class ReferenceBuild {
         try {
             Tools tools = new Tools(sdk.get(), sdkmanager.get(), avdmanager.get(), emulator, adb.get(),
                     AndroidSdk.avdHome(), port.getAsInt(), EmulatorGrpc.portFor(port.getAsInt()));
-            return build(recipe, abi, pc, progress, tools, Host.REAL);
+            return build(made, abi, pc, progress, tools, Host.REAL);
         } finally {
             ReferenceBoot.Fleet.REAL.release(port.getAsInt());
         }

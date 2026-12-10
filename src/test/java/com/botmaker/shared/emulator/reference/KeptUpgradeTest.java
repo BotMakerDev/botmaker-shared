@@ -86,7 +86,7 @@ class KeptUpgradeTest {
 
         Upgrade image = KeptUpgrade.to(device, V1, otherImage, kept(), noCopy(), home, host, s -> {});
         Upgrade renderer = KeptUpgrade.to(device, V1, V2.drawnBy(Gpu.HOST), kept(), noCopy(), home, host, s -> {});
-        // v2's 512 GB disk: a device made on v1's 10 GB keeps it, so it is never moved there in place.
+        // A larger disk: a device made on v1's 10 GB keeps it, so it is never moved there in place.
         ReferenceDevice largerDisk = new ReferenceDevice(V2.id(), 2, V2.images(), V2.emulator(), V2.screen(),
                 V2.ramMb(), V2.cores(), V2.gpu(), V2.locale(), V2.timezone(), V2.settings(), V2.play(), 512);
         Upgrade disk = KeptUpgrade.to(device, V1, largerDisk, kept(), noCopy(), home, host, s -> {});

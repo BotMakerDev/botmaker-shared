@@ -7,6 +7,8 @@ import java.util.Arrays;
 
 /** The steps of {@link ReferenceBuild#build}, in order: what its progress says it is doing. */
 public enum BuildStep {
+    SMALLER_DATA_DISK("smaller-data-disk",
+            "This PC has too little free space for the full data disk: the device gets a smaller one"),
     FETCH_EMULATOR("fetch-emulator", "Getting the emulator the reference runs on"),
     INSTALL_IMAGE("install-image", "Installing the system image"),
     CREATE_AVD("create-avd", "Creating the virtual device"),
