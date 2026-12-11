@@ -3,113 +3,181 @@
 
 package com.botmaker.shared.emulator;
 
+import com.android.apksig.ApkVerifier;
+import com.android.apksig.SigningCertificateLineage;
+import com.android.apksig.util.DataSink;
+import com.android.apksig.util.DataSource;
+import com.android.apksig.util.DataSources;
+import com.botmaker.shared.tools.UserDirs;
+
+import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Arrays;
+import java.security.cert.CertificateEncodingException;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Who signed an APK: the SHA-256 of its signing certificate, read from the APK Signing Block that sits just before
- * the ZIP's central directory (2026-12-11). The v3 scheme's first signer is read, else the v2 scheme's; a v1-only
- * APK has no block and answers empty.
+ * Who signed an APK, checked as Android checks it (2026-12-11): Google's apksig verifies every scheme the APK carries
+ * (v1, v2, v3, v3.1), and the answer is the SHA-256 of the signing certificate with the keys it was rotated from.
  *
- * <p>Nothing here verifies the signature: Android does at install, and refuses an APK whose block lies. So the
- * certificate read before an install is the one Android will hold, which is all a pin compares.
+ * <p>An APK that does not verify, or whose schemes name keys no rotation links, answers empty: a block may carry a
+ * certificate Android never checks beside the one it does, and only agreement leaves none to pass a pin.
  *
- * <p>Never throws: a missing or malformed block is an empty answer.
+ * <p>Never throws.
  */
 public final class ApkSigner {
 
-    private static final byte[] MAGIC = "APK Sig Block 42".getBytes(StandardCharsets.US_ASCII);
-    private static final int V2 = 0x7109871a;
-    private static final int V3 = 0xf05368c0;
-    /** A ceiling on the block read; a real one is a few kilobytes, padded to 4 KB. */
-    private static final int BLOCK_MAX = 16 << 20;
+    /**
+     * A verified signer.
+     *
+     * @param sha256  the signing certificate's SHA-256, lowercase hex
+     * @param lineage the SHA-256 of each key it was rotated from, oldest first; empty without rotation
+     */
+    public record Signer(String sha256, List<String> lineage) {
+        public Signer {
+            sha256 = sha256 == null ? "" : sha256.strip().toLowerCase(Locale.ROOT);
+            lineage = List.copyOf(lineage);
+        }
+
+        /** Whether {@code pin} is blank (any signer) or this key or one it was rotated from. */
+        public boolean accepts(String pin) {
+            if (pin == null || pin.isBlank()) return true;
+            String wanted = pin.strip().toLowerCase(Locale.ROOT);
+            return wanted.equals(sha256) || lineage.contains(wanted);
+        }
+    }
+
+    /** Read chunk of a {@link ApkZip.Reader} fed to apksig. */
+    private static final int CHUNK = 1 << 20;
 
     private ApkSigner() {}
 
     /** The signer of the APK file {@code apk} on this computer. */
-    public static Optional<String> sha256(Path apk) {
+    public static Optional<Signer> read(Path apk) {
         try (FileChannel channel = FileChannel.open(apk, StandardOpenOption.READ)) {
-            return sha256(ApkFile.reader(channel));
+            return verify(DataSources.asDataSource(channel));
         } catch (IOException | RuntimeException e) {
             return Optional.empty();
         }
     }
 
-    /** The signer of {@code packageName}'s installed base APK on {@code device}. */
-    public static Optional<String> installed(AdbDevice device, String packageName) {
-        ApkZip.Reader reader = device.apkReader(packageName);
-        return reader == null ? Optional.empty() : sha256(reader);
+    /** The signer of the APK {@code reader} reads. */
+    static Optional<Signer> read(ApkZip.Reader reader) {
+        long size = reader.size();
+        return size <= 0 ? Optional.empty() : verify(new ReaderSource(reader, 0, size));
     }
 
-    /** The signer of the APK {@code reader} reads. */
-    static Optional<String> sha256(ApkZip.Reader reader) {
+    /**
+     * The signer of {@code packageName}'s installed base APK on {@code device}: the file is copied here and
+     * verified, once per installed file (its on-device path changes with each install).
+     */
+    public static Optional<Signer> installed(AdbDevice device, String packageName) {
+        String path = device.apkPath(packageName);
+        if (path == null) return Optional.empty();
+        String key = device.endpoint() + "|" + path + "|" + device.fileSize(path);
+        Optional<Signer> known = INSTALLED.get(key);
+        if (known != null) return known;
+        Optional<Signer> read = pulled(device, path);
+        if (read.isPresent()) INSTALLED.put(key, read);
+        return read;
+    }
+
+    /** {@link #installed}'s answers by device, on-device path and size. */
+    private static final Map<String, Optional<Signer>> INSTALLED = new ConcurrentHashMap<>();
+
+    private static Optional<Signer> pulled(AdbDevice device, String path) {
+        Path dir = null;
         try {
-            long central = ApkZip.centralOffset(reader);
-            if (central < 32) return Optional.empty();
-            byte[] footer = reader.read(central - 24, 24);
-            if (footer.length < 24 || !Arrays.equals(footer, 8, 24, MAGIC, 0, 16)) return Optional.empty();
-            long blockSize = le(footer).getLong(0);
-            // The size counts everything after its own leading copy: the pairs, the trailing size and the magic.
-            if (blockSize < 24 || blockSize > BLOCK_MAX || blockSize + 8 > central) return Optional.empty();
-            byte[] pairs = reader.read(central - blockSize, (int) (blockSize - 24));
-            if (pairs.length != blockSize - 24) return Optional.empty();
-            return certificate(pairs, V3).or(() -> certificate(pairs, V2)).map(ApkSigner::hex);
+            Files.createDirectories(UserDirs.cache());
+            dir = Files.createTempDirectory(UserDirs.cache(), "signer-");
+            File copy = dir.resolve("base.apk").toFile();
+            device.pull(path, copy);
+            return read(copy.toPath());
+        } catch (IOException | RuntimeException e) {
+            return Optional.empty();
+        } finally {
+            if (dir != null) {
+                try {
+                    Files.deleteIfExists(dir.resolve("base.apk"));
+                    Files.deleteIfExists(dir);
+                } catch (IOException ignored) {
+                    // a leftover copy in the cache is harmless
+                }
+            }
+        }
+    }
+
+    private static Optional<Signer> verify(DataSource apk) {
+        try {
+            return signer(new ApkVerifier.Builder(apk).build().verify());
+        } catch (Exception | LinkageError | OutOfMemoryError e) {
+            // A crafted file whose directory claims more than memory holds is no signer either: fails closed.
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * The one signer a verified {@code result} names: the newest scheme's key, which every signer of that scheme
+     * shares, and which every other scheme's key is, or was rotated from. Else empty.
+     */
+    static Optional<Signer> signer(ApkVerifier.Result result) {
+        if (!result.isVerified()) return Optional.empty();
+        List<List<X509Certificate>> schemes = new ArrayList<>();
+        List<SigningCertificateLineage> lineages = new ArrayList<>();
+        schemes.add(result.getV31SchemeSigners().stream().map(ApkVerifier.Result.V3SchemeSignerInfo::getCertificate).toList());
+        schemes.add(result.getV3SchemeSigners().stream().map(ApkVerifier.Result.V3SchemeSignerInfo::getCertificate).toList());
+        schemes.add(result.getV2SchemeSigners().stream().map(ApkVerifier.Result.V2SchemeSignerInfo::getCertificate).toList());
+        schemes.add(result.getV1SchemeSigners().stream().map(ApkVerifier.Result.V1SchemeSignerInfo::getCertificate).toList());
+        result.getV31SchemeSigners().forEach(s -> lineages.add(s.getSigningCertificateLineage()));
+        result.getV3SchemeSigners().forEach(s -> lineages.add(s.getSigningCertificateLineage()));
+        try {
+            List<String> newest = null;
+            for (List<X509Certificate> scheme : schemes) {
+                if (scheme.isEmpty()) continue;
+                newest = scheme.stream().map(ApkSigner::hex).distinct().toList();
+                break;
+            }
+            if (newest == null || newest.size() != 1) return Optional.empty();
+            String sha256 = newest.getFirst();
+            Set<String> past = new LinkedHashSet<>();
+            for (SigningCertificateLineage lineage : lineages) {
+                if (lineage == null) continue;
+                for (X509Certificate certificate : lineage.getCertificatesInLineage()) past.add(hex(certificate));
+            }
+            past.remove(sha256);
+            for (List<X509Certificate> scheme : schemes) {
+                for (X509Certificate certificate : scheme) {
+                    String hex = hex(certificate);
+                    if (!hex.equals(sha256) && !past.contains(hex)) return Optional.empty();
+                }
+            }
+            return Optional.of(new Signer(sha256, List.copyOf(past)));
         } catch (RuntimeException e) {
             return Optional.empty();
         }
     }
 
-    /** The first certificate of the first signer in the pair {@code id}, or empty. Pure. */
-    static Optional<byte[]> certificate(byte[] pairs, int id) {
+    static String hex(X509Certificate certificate) {
         try {
-            ByteBuffer block = le(pairs);
-            while (block.remaining() >= 12) {
-                long length = block.getLong();
-                if (length < 4 || length > block.remaining()) return Optional.empty();
-                int pairId = block.getInt();
-                ByteBuffer value = slice(block, (int) length - 4);
-                if (pairId != id) continue;
-                ByteBuffer signers = prefixed(value);
-                ByteBuffer signer = prefixed(signers);
-                ByteBuffer signedData = prefixed(signer);
-                prefixed(signedData); // the digests
-                ByteBuffer certificates = prefixed(signedData);
-                ByteBuffer first = prefixed(certificates);
-                byte[] der = new byte[first.remaining()];
-                first.get(der);
-                return der.length == 0 ? Optional.empty() : Optional.of(der);
-            }
-            return Optional.empty();
-        } catch (RuntimeException malformed) {
-            return Optional.empty();
+            return hex(certificate.getEncoded());
+        } catch (CertificateEncodingException e) {
+            throw new IllegalArgumentException(e);
         }
-    }
-
-    /** A uint32-length-prefixed part of {@code buffer}, consumed from it. */
-    private static ByteBuffer prefixed(ByteBuffer buffer) {
-        int length = buffer.getInt();
-        if (length < 0 || length > buffer.remaining()) throw new IllegalArgumentException("bad length " + length);
-        return slice(buffer, length);
-    }
-
-    private static ByteBuffer slice(ByteBuffer buffer, int length) {
-        ByteBuffer part = buffer.slice(buffer.position(), length).order(ByteOrder.LITTLE_ENDIAN);
-        buffer.position(buffer.position() + length);
-        return part;
-    }
-
-    private static ByteBuffer le(byte[] bytes) {
-        return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
     }
 
     static String hex(byte[] der) {
@@ -117,6 +185,52 @@ public final class ApkSigner {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(der));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /** An {@link ApkZip.Reader}'s bytes as apksig reads them: a short read is an {@link IOException}. */
+    private record ReaderSource(ApkZip.Reader reader, long base, long size) implements DataSource {
+
+        @Override
+        public void feed(long offset, long length, DataSink sink) throws IOException {
+            check(offset, length);
+            for (long done = 0; done < length; ) {
+                int part = (int) Math.min(CHUNK, length - done);
+                sink.consume(bytes(offset + done, part), 0, part);
+                done += part;
+            }
+        }
+
+        @Override
+        public ByteBuffer getByteBuffer(long offset, int length) throws IOException {
+            check(offset, length);
+            return ByteBuffer.wrap(bytes(offset, length));
+        }
+
+        @Override
+        public void copyTo(long offset, int length, ByteBuffer dest) throws IOException {
+            check(offset, length);
+            dest.put(bytes(offset, length));
+        }
+
+        @Override
+        public DataSource slice(long offset, long length) {
+            if (offset < 0 || length < 0 || offset + length > size) {
+                throw new IndexOutOfBoundsException("slice " + offset + "+" + length + " of " + size);
+            }
+            return new ReaderSource(reader, base + offset, length);
+        }
+
+        private byte[] bytes(long offset, int length) throws IOException {
+            byte[] read = reader.read(base + offset, length);
+            if (read == null || read.length != length) throw new IOException("short read at " + (base + offset));
+            return read;
+        }
+
+        private void check(long offset, long length) {
+            if (offset < 0 || length < 0 || offset + length > size) {
+                throw new IndexOutOfBoundsException("read " + offset + "+" + length + " of " + size);
+            }
         }
     }
 }

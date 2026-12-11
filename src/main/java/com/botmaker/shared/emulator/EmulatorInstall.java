@@ -227,9 +227,9 @@ public final class EmulatorInstall {
      * APK signed by another key, or one whose signer cannot be read. Pure.
      */
     public static Optional<String> wrongSigner(ApkFile apk, String signer) {
-        if (signer == null || signer.isBlank() || signer.equalsIgnoreCase(apk.signer())) return Optional.empty();
-        if (apk.signer().isEmpty()) {
-            return Optional.of(apk.display() + " " + apk.version() + " carries no signature BotMaker can read, so it "
+        if (apk.signer().accepts(signer)) return Optional.empty();
+        if (apk.signer().sha256().isEmpty()) {
+            return Optional.of(apk.display() + " " + apk.version() + " carries no signature that verifies, so it "
                     + "can't be checked against the game this bot was mapped on. Get it from Google Play instead.");
         }
         return Optional.of(apk.display() + " " + apk.version() + " is signed by another publisher than the game this "

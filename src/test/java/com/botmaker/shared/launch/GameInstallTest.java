@@ -22,11 +22,14 @@ class GameInstallTest {
     @Test
     void eachKindGetsItsOwnInstallAndTheRestNone() {
         assertInstanceOf(AndroidInstall.class, GameInstall.of(new LaunchSpec(LaunchKind.EMULATOR_APP,
-                "com.foo.game@Waydroid"), false));
-        assertInstanceOf(GameInstall.Steam.class, GameInstall.of(new LaunchSpec(LaunchKind.STEAM, "570"), false));
-        assertInstanceOf(GameInstall.Lutris.class, GameInstall.of(new LaunchSpec(LaunchKind.LUTRIS, "12"), false));
-        assertInstanceOf(HeroicInstall.class, GameInstall.of(new LaunchSpec(LaunchKind.HEROIC, "Fortnite"), false));
-        GameInstall exe = GameInstall.of(new LaunchSpec(LaunchKind.EXE, "/games/x"), false);
+                "com.foo.game@Waydroid"), false, ""));
+        assertInstanceOf(GameInstall.Steam.class, GameInstall.of(new LaunchSpec(LaunchKind.STEAM, "570"), false, ""));
+        assertInstanceOf(GameInstall.Lutris.class, GameInstall.of(new LaunchSpec(LaunchKind.LUTRIS, "12"), false, ""));
+        assertInstanceOf(HeroicInstall.class,
+                GameInstall.of(new LaunchSpec(LaunchKind.HEROIC, "Fortnite"), false, ""));
+        GameInstall exe = GameInstall.of(new LaunchSpec(LaunchKind.EXE, "/games/x"), false, "");
+        assertEquals("ab12", ((AndroidInstall) GameInstall.of(new LaunchSpec(LaunchKind.EMULATOR_APP,
+                "com.foo.game@Waydroid"), false, " ab12 ")).signer(), "an Android install carries its pin");
         assertInstanceOf(GameInstall.None.class, exe);
         assertEquals(GameInstall.Outcome.NO_STORE, exe.install(null).outcome());
         assertEquals(GameInstall.Outcome.NO_STORE, exe.update(null).outcome());
@@ -35,9 +38,9 @@ class GameInstallTest {
     @Test
     void anAndroidSourceNamesApkPureOnlyOnceItIsAllowed() {
         LaunchSpec spec = new LaunchSpec(LaunchKind.EMULATOR_APP, "com.foo.game@Waydroid");
-        assertFalse(GameInstall.of(spec, false).source().contains("APKPure"));
-        assertTrue(GameInstall.of(spec, true).source().contains("APKPure"));
-        assertTrue(GameInstall.of(spec, false).source().contains("goopdl"));
+        assertFalse(GameInstall.of(spec, false, "").source().contains("APKPure"));
+        assertTrue(GameInstall.of(spec, true, "").source().contains("APKPure"));
+        assertTrue(GameInstall.of(spec, false, "").source().contains("goopdl"));
     }
 
     @Test

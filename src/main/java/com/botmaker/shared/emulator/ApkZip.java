@@ -52,19 +52,6 @@ final class ApkZip {
         }
     }
 
-    /**
-     * Where the central directory starts, or {@code -1}: what sits just before it is the APK Signing Block
-     * ({@link ApkSigner}).
-     */
-    static long centralOffset(Reader reader) {
-        try {
-            long[] central = central(reader);
-            return central == null ? -1 : central[0];
-        } catch (Exception e) {
-            return -1;
-        }
-    }
-
     /** The central directory's offset and size, or {@code null}. */
     private static long[] central(Reader reader) {
         long size = reader.size();

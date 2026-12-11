@@ -85,11 +85,13 @@ public sealed interface GameInstall permits AndroidInstall, HeroicInstall, GameI
      *
      * @param apkPureAcknowledged whether the user accepted downloading from APKPure ({@code ApkDownload.DANGERS}):
      *                            only an Android app reads it
+     * @param signer              the SHA-256 of the key an Android app must be signed by, or one rotated from it
+     *                            ({@link AndroidInstall#signedBy}); {@code ""} for any
      */
-    static GameInstall of(LaunchSpec spec, boolean apkPureAcknowledged) {
+    static GameInstall of(LaunchSpec spec, boolean apkPureAcknowledged, String signer) {
         if (spec == null) return new None(LaunchSpec.parse(""));
         return switch (spec.kind()) {
-            case EMULATOR_APP -> new AndroidInstall(spec, apkPureAcknowledged);
+            case EMULATOR_APP -> new AndroidInstall(spec, apkPureAcknowledged).signedBy(signer);
             case STEAM -> new Steam(spec);
             case LUTRIS -> new Lutris(spec);
             case HEROIC -> new HeroicInstall(spec);

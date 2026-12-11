@@ -94,7 +94,7 @@ public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLi
         this(spec, apkPureAcknowledged, library, "");
     }
 
-    /** This install, accepting only files signed by {@code sha256}; blank accepts any. */
+    /** This install, accepting only files signed by {@code sha256} or a key rotated from it; blank accepts any. */
     public AndroidInstall signedBy(String sha256) {
         return new AndroidInstall(spec, apkPureAcknowledged, library, sha256);
     }

@@ -48,6 +48,14 @@
             <id>jitpack.io</id>
             <url>https://jitpack.io</url>
         </repository>
+        <!-- apksig's current releases are on Google's Maven only; Central stops at 2.3.0, before v3 signing. -->
+        <repository>
+            <id>google</id>
+            <url>https://dl.google.com/dl/android/maven2</url>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
     </repositories>
 
     <dependencies>
@@ -99,6 +107,13 @@
             <groupId>dev.mobile</groupId>
             <artifactId>dadb</artifactId>
             <version>1.2.9</version>
+        </dependency>
+        <!-- Google's APK signature verifier (Apache 2.0, no dependencies): who signed a game, checked as Android
+             checks it, key rotation included (ApkSigner, 2026-12-11). -->
+        <dependency>
+            <groupId>com.android.tools.build</groupId>
+            <artifactId>apksig</artifactId>
+            <version>9.5.3</version>
         </dependency>
 
         <!--

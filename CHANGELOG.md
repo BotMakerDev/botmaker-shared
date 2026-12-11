@@ -15,11 +15,14 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 ## [Unreleased]
 
 - **An install refuses a game from another signer or for another processor** (2026-12-11, plan
-  `2026-12-11-working-game-app.md` phase 1): `ApkSigner` reads the SHA-256 of an APK's signing certificate from its
-  APK Signing Block (v3, else v2), on this computer or installed on a device, with no library; `ApkFile` carries its
-  `signer` and the `abis` of its native code. `EmulatorInstall.fromFile`, `Layers.fromFile` and `AndroidInstall`
-  (`signedBy`) take the signer the game must have, blank for any, and refuse before installing an APK signed by
-  another key, or built only for processors the device does not run.
+  `2026-12-11-working-game-app.md` phase 1): `ApkSigner` verifies an APK with Google's apksig 9.5.3 (a new
+  dependency, from Google's Maven, now a repository of this pom) and answers its `Signer`: the SHA-256 of the signing
+  certificate and of the keys it was rotated from, on this computer or installed on a device (copied once per install).
+  An APK that does not verify, or whose v1, v2, v3 and v3.1 schemes name keys no rotation links, has none. `ApkFile`
+  carries its `signer` and the `abis` of its native code. `EmulatorInstall.fromFile`, `Layers.fromFile` and
+  `AndroidInstall` (`signedBy`) take the signer the game must have, blank for any, and refuse before installing an APK
+  signed by another key, or built only for processors the device does not run. `ApkZip.Entry` sizes over 2 GB (an
+  asset pack) are compared unsigned.
 
 - **Reference v2, a 128 GB data disk** (2026-12-10, spec `2026-12-10-reference-data-disk-design.md`): a recipe names
   its data disk (`ReferenceDevice.dataDiskGb`), which `AvdIni` writes as `disk.dataPartition.size`; `ANDROID_34_V2` is

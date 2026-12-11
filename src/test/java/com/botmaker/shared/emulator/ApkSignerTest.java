@@ -3,116 +3,145 @@
 
 package com.botmaker.shared.emulator;
 
+import com.android.apksig.SigningCertificateLineage;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.io.FileInputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
-import java.util.LinkedHashMap;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.cert.X509Certificate;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** An APK's signer, read from its APK Signing Block; what an install refuses for it and for its processors. */
+/**
+ * An APK's signer, verified by apksig on APKs apksig signs here with keys the JDK's keytool makes; what an install
+ * refuses for it and for its processors.
+ */
 class ApkSignerTest {
 
-    static final int V2 = 0x7109871a;
-    static final int V3 = 0xf05368c0;
-    static final byte[] CERT_V3 = "certificate of the rotated key".getBytes(StandardCharsets.US_ASCII);
-    static final byte[] CERT_V2 = "certificate of the first key".getBytes(StandardCharsets.US_ASCII);
+    private static final char[] PASS = "test-pass".toCharArray();
+    private static final byte[] DEX = "dex\n035 test body".getBytes(StandardCharsets.US_ASCII);
 
-    @Test
-    void readsTheV3SignerFirst(@TempDir Path dir) throws Exception {
-        Path apk = dir.resolve("game.apk");
-        Files.write(apk, signed(plain(), Map.of(V2, CERT_V2, V3, CERT_V3)));
+    /** One key: its private half and its self-signed certificate. */
+    private record Key(PrivateKey key, X509Certificate certificate) {
+        String sha256() {
+            return ApkSigner.hex(certificate);
+        }
+    }
 
-        assertEquals(Optional.of(ApkSigner.hex(CERT_V3)), ApkSigner.sha256(apk));
+    private static Key first;
+    private static Key other;
+    private static Key rotated;
+
+    @BeforeAll
+    static void keys(@TempDir Path dir) throws Exception {
+        Path store = dir.resolve("keys.p12");
+        for (String alias : List.of("first", "other", "rotated")) {
+            Process keytool = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
+                    "-genkeypair", "-keystore", store.toString(), "-storetype", "PKCS12", "-storepass",
+                    new String(PASS), "-alias", alias, "-keyalg", "RSA", "-keysize", "2048",
+                    "-dname", "CN=" + alias, "-validity", "3650").redirectErrorStream(true).start();
+            keytool.getInputStream().transferTo(ByteArrayOutputStream.nullOutputStream());
+            assertTrue(keytool.waitFor(60, TimeUnit.SECONDS) && keytool.exitValue() == 0, "keytool made " + alias);
+        }
+        KeyStore keys = KeyStore.getInstance("PKCS12");
+        try (InputStream in = new FileInputStream(store.toFile())) {
+            keys.load(in, PASS);
+        }
+        first = key(keys, "first");
+        other = key(keys, "other");
+        rotated = key(keys, "rotated");
     }
 
     @Test
-    void readsTheV2SignerWhenThereIsNoV3(@TempDir Path dir) throws Exception {
-        Path apk = dir.resolve("game.apk");
-        Files.write(apk, signed(plain(), Map.of(V2, CERT_V2)));
+    void aSignedApkGivesItsSigner(@TempDir Path dir) throws Exception {
+        Path apk = sign(dir, base(), List.of(first), null);
 
-        assertEquals(Optional.of(ApkSigner.hex(CERT_V2)), ApkSigner.sha256(apk));
+        ApkSigner.Signer signer = ApkSigner.read(apk).orElseThrow();
+        assertEquals(first.sha256(), signer.sha256());
+        assertEquals(List.of(), signer.lineage());
+        assertTrue(signer.accepts(first.sha256().toUpperCase(Locale.ROOT)));
+        assertTrue(signer.accepts(""));
+        assertFalse(signer.accepts(other.sha256()));
     }
 
     @Test
-    void anApkWithoutASigningBlockHasNoSigner(@TempDir Path dir) throws Exception {
+    void anUnsignedApkHasNoSigner(@TempDir Path dir) throws Exception {
         Path apk = dir.resolve("game.apk");
-        Files.write(apk, plain());
+        Files.write(apk, base());
 
-        assertEquals(Optional.empty(), ApkSigner.sha256(apk));
+        assertEquals(Optional.empty(), ApkSigner.read(apk));
     }
 
     @Test
-    void aBlockWhoseLengthsLieHasNoSigner() {
-        byte[] pairs = pair(V3, CERT_V3);
-        // The signers' length now claims more than the pair holds.
-        ByteBuffer.wrap(pairs).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 1 << 20);
+    void anApkChangedAfterSigningHasNoSigner(@TempDir Path dir) throws Exception {
+        Path apk = sign(dir, base(), List.of(first), null);
+        byte[] bytes = Files.readAllBytes(apk);
+        bytes[indexOf(bytes, DEX) + DEX.length - 1] ^= 0x55;
+        Files.write(apk, bytes);
 
-        assertEquals(Optional.empty(), ApkSigner.certificate(pairs, V3));
-        assertEquals(Optional.empty(), ApkSigner.certificate(Arrays.copyOf(pair(V3, CERT_V3), 10), V3));
+        assertEquals(Optional.empty(), ApkSigner.read(apk), "the signature no longer verifies");
+    }
+
+    @Test
+    void aRotatedKeyStillAcceptsThePinOfTheKeyItWasRotatedFrom(@TempDir Path dir) throws Exception {
+        SigningCertificateLineage lineage = new SigningCertificateLineage.Builder(lineageSigner(first),
+                lineageSigner(rotated)).build();
+        Path apk = sign(dir, base(), List.of(first, rotated), lineage);
+
+        ApkSigner.Signer signer = ApkSigner.read(apk).orElseThrow();
+        assertEquals(rotated.sha256(), signer.sha256());
+        assertTrue(signer.accepts(first.sha256()), "the bot was mapped before the rotation");
+        assertTrue(signer.accepts(rotated.sha256()));
+        assertFalse(signer.accepts(other.sha256()));
     }
 
     @Test
     void anXapkCarriesItsSignerAndTheProcessorsOfItsNativeCode(@TempDir Path dir) throws Exception {
-        byte[] base = signed(ApkIconTest.zip(new String[]{"AndroidManifest.xml"},
-                new byte[][]{ApkLabelTest.manifestWithPackage(ApkLabelTest.literalLabel())}), Map.of(V2, CERT_V2));
-        byte[] split = signed(ApkIconTest.zip(new String[]{"lib/arm64-v8a/libil2cpp.so", "lib/arm64-v8a/libunity.so"},
-                new byte[][]{new byte[4], new byte[4]}), Map.of(V2, CERT_V2));
+        byte[] baseApk = Files.readAllBytes(sign(dir.resolve("b"), base(), List.of(first), null));
+        byte[] split = Files.readAllBytes(sign(dir.resolve("s"), stored(
+                new String[]{"AndroidManifest.xml", "lib/arm64-v8a/libil2cpp.so", "lib/arm64-v8a/libunity.so"},
+                new byte[][]{manifest(), new byte[4], new byte[4]}), List.of(first), null));
         Path file = dir.resolve("game.xapk");
         Files.write(file, ApkIconTest.zip(new String[]{"com.example.solitaire.apk", "config.arm64_v8a.apk"},
-                new byte[][]{base, split}));
+                new byte[][]{baseApk, split}));
 
         try (ApkFile apk = ApkFile.open(file)) {
-            assertEquals(ApkSigner.hex(CERT_V2), apk.signer());
+            assertEquals(first.sha256(), apk.signer().sha256());
             assertEquals(List.of("arm64-v8a"), apk.abis());
         }
     }
 
     @Test
-    void anArchivesSignerIsReadInPlaceWhetherItsApksAreStoredOrCompressed(@TempDir Path dir) throws Exception {
-        byte[] base = signed(ApkIconTest.zip(new String[]{"AndroidManifest.xml"},
-                new byte[][]{ApkLabelTest.manifestWithPackage(ApkLabelTest.literalLabel())}), Map.of(V3, CERT_V3));
-        Path stored = dir.resolve("stored.xapk");
-        Files.write(stored, storedZip("com.example.solitaire.apk", base));
+    void anArchivesSignerIsReadWhetherItsApksAreStoredOrCompressed(@TempDir Path dir) throws Exception {
+        byte[] baseApk = Files.readAllBytes(sign(dir.resolve("b"), base(), List.of(first), null));
+        Path storedXapk = dir.resolve("stored.xapk");
+        Files.write(storedXapk, stored(new String[]{"com.example.solitaire.apk"}, new byte[][]{baseApk}));
         Path compressed = dir.resolve("compressed.xapk");
-        Files.write(compressed, ApkIconTest.zip(new String[]{"com.example.solitaire.apk"}, new byte[][]{base}));
+        Files.write(compressed, ApkIconTest.zip(new String[]{"com.example.solitaire.apk"}, new byte[][]{baseApk}));
 
-        assertEquals(ApkSigner.hex(CERT_V3), ApkFile.signerOf(stored));
-        assertEquals(ApkSigner.hex(CERT_V3), ApkFile.signerOf(compressed));
-        assertTrue(ApkFile.signedBy(stored, ApkSigner.hex(CERT_V3)));
-        assertTrue(ApkFile.signedBy(stored, ""));
-        assertFalse(ApkFile.signedBy(stored, ApkSigner.hex(CERT_V2)));
-    }
-
-    private static byte[] storedZip(String name, byte[] content) throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(out)) {
-            ZipEntry entry = new ZipEntry(name);
-            entry.setMethod(ZipEntry.STORED);
-            entry.setSize(content.length);
-            CRC32 crc = new CRC32();
-            crc.update(content);
-            entry.setCrc(crc.getValue());
-            zip.putNextEntry(entry);
-            zip.write(content);
-            zip.closeEntry();
-        }
-        return out.toByteArray();
+        assertEquals(first.sha256(), ApkFile.signerOf(storedXapk).sha256());
+        assertEquals(first.sha256(), ApkFile.signerOf(compressed).sha256());
+        assertTrue(ApkFile.signedBy(storedXapk, first.sha256()));
+        assertTrue(ApkFile.signedBy(storedXapk, ""));
+        assertFalse(ApkFile.signedBy(storedXapk, other.sha256()));
     }
 
     @Test
@@ -123,77 +152,89 @@ class ApkSignerTest {
         assertTrue(ApkFile.runsOn(List.of(), List.of("x86_64")), "no native code runs anywhere");
         assertTrue(ApkFile.runsOn(List.of("arm64-v8a"), List.of()), "a device that does not say is not refused");
         assertEquals("arm64-v8a", ApkFile.abiOf("lib/arm64-v8a/libgame.so"));
-        assertEquals(null, ApkFile.abiOf("assets/lib/x/readme.txt"));
+        assertNull(ApkFile.abiOf("assets/lib/x/readme.txt"));
     }
 
     @Test
     void anInstallRefusesAnotherSignerOnlyWhenOneIsPinned() {
-        ApkFile signedByA = apk("aa11");
-        ApkFile unsigned = apk("");
+        ApkFile signedByA = apk(new ApkSigner.Signer("aa11", List.of("0011")));
+        ApkFile unsigned = apk(ApkFile.UNSIGNED);
 
         assertEquals(Optional.empty(), EmulatorInstall.wrongSigner(signedByA, ""));
         assertEquals(Optional.empty(), EmulatorInstall.wrongSigner(unsigned, null));
         assertEquals(Optional.empty(), EmulatorInstall.wrongSigner(signedByA, "AA11"));
+        assertEquals(Optional.empty(), EmulatorInstall.wrongSigner(signedByA, "0011"), "a key it was rotated from");
         assertTrue(EmulatorInstall.wrongSigner(signedByA, "bb22").orElseThrow().contains("another publisher"));
         assertTrue(EmulatorInstall.wrongSigner(unsigned, "bb22").orElseThrow().contains("no signature"));
     }
 
-    private static ApkFile apk(String signer) {
+    private static byte[] base() throws Exception {
+        return stored(new String[]{"AndroidManifest.xml", "classes.dex"}, new byte[][]{manifest(), DEX});
+    }
+
+    private static byte[] manifest() {
+        return ApkLabelTest.manifestWithPackage(ApkLabelTest.literalLabel());
+    }
+
+    /** {@code unsigned} signed by {@code signers} (several only with a rotation {@code lineage}), with v1, v2 and v3. */
+    private static Path sign(Path dir, byte[] unsigned, List<Key> signers, SigningCertificateLineage lineage)
+            throws Exception {
+        Files.createDirectories(dir);
+        Path in = dir.resolve("unsigned.apk");
+        Path out = dir.resolve("signed.apk");
+        Files.write(in, unsigned);
+        // apksig's signer shares its class name with ours: the one real name clash here.
+        List<com.android.apksig.ApkSigner.SignerConfig> configs = signers.stream()
+                .map(k -> new com.android.apksig.ApkSigner.SignerConfig.Builder(
+                        k.certificate().getSubjectX500Principal().getName(), k.key(), List.of(k.certificate())).build())
+                .toList();
+        com.android.apksig.ApkSigner.Builder builder = new com.android.apksig.ApkSigner.Builder(configs)
+                .setInputApk(in.toFile()).setOutputApk(out.toFile())
+                .setV1SigningEnabled(true).setV2SigningEnabled(true).setV3SigningEnabled(true);
+        if (lineage != null) builder.setSigningCertificateLineage(lineage);
+        builder.build().sign();
+        return out;
+    }
+
+    private static SigningCertificateLineage.SignerConfig lineageSigner(Key key) {
+        return new SigningCertificateLineage.SignerConfig.Builder(key.key(), key.certificate()).build();
+    }
+
+    private static Key key(KeyStore keys, String alias) throws Exception {
+        return new Key((PrivateKey) keys.getKey(alias, PASS), (X509Certificate) keys.getCertificate(alias));
+    }
+
+    private static ApkFile apk(ApkSigner.Signer signer) {
         return new ApkFile("com.example.game", "Game", List.of(), List.of(), null, 41, "1.4.1", signer, List.of());
     }
 
-    private static byte[] plain() throws Exception {
-        return ApkIconTest.zip(new String[]{"classes.dex"}, new byte[][]{new byte[16]});
-    }
-
-    /** {@code zip} with an APK Signing Block of {@code certificates} (pair id to certificate) before its directory. */
-    static byte[] signed(byte[] zip, Map<Integer, byte[]> certificates) {
-        ByteArrayOutputStream pairs = new ByteArrayOutputStream();
-        new LinkedHashMap<>(certificates).forEach((id, cert) -> pairs.writeBytes(pair(id, cert)));
-        long size = pairs.size() + 24L;
-        ByteBuffer block = le(8 + pairs.size() + 24).putLong(size).put(pairs.toByteArray()).putLong(size)
-                .put("APK Sig Block 42".getBytes(StandardCharsets.US_ASCII));
-
-        int eocd = lastEocd(zip);
-        ByteBuffer z = ByteBuffer.wrap(zip).order(ByteOrder.LITTLE_ENDIAN);
-        int central = z.getInt(eocd + 16);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        out.write(zip, 0, central);
-        out.writeBytes(block.array());
-        out.write(zip, central, zip.length - central);
-        byte[] result = out.toByteArray();
-        ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN).putInt(eocd + block.capacity() + 16,
-                central + block.capacity());
-        return result;
-    }
-
-    /** One pair: its length, its id, and a value of one signer holding one certificate. */
-    static byte[] pair(int id, byte[] cert) {
-        byte[] certificates = prefixed(prefixed(cert));
-        byte[] signedData = concat(prefixed(new byte[0]), certificates);
-        byte[] signer = concat(prefixed(signedData), prefixed(new byte[0]), prefixed(new byte[0]));
-        byte[] value = prefixed(prefixed(signer));
-        return le(12 + value.length).putLong(4 + value.length).putInt(id).put(value).array();
-    }
-
-    private static byte[] prefixed(byte[] bytes) {
-        return le(4 + bytes.length).putInt(bytes.length).put(bytes).array();
-    }
-
-    private static byte[] concat(byte[]... parts) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        for (byte[] part : parts) out.writeBytes(part);
-        return out.toByteArray();
-    }
-
-    private static ByteBuffer le(int size) {
-        return ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
-    }
-
-    private static int lastEocd(byte[] zip) {
-        for (int i = zip.length - 22; i >= 0; i--) {
-            if (zip[i] == 0x50 && zip[i + 1] == 0x4b && zip[i + 2] == 0x05 && zip[i + 3] == 0x06) return i;
+    private static int indexOf(byte[] haystack, byte[] needle) {
+        outer:
+        for (int i = 0; i <= haystack.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (haystack[i + j] != needle[j]) continue outer;
+            }
+            return i;
         }
-        throw new IllegalArgumentException("no end of central directory");
+        throw new IllegalArgumentException("not found");
+    }
+
+    /** A ZIP whose entries are stored, so their bytes can be found and changed in place. */
+    private static byte[] stored(String[] names, byte[][] contents) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            for (int i = 0; i < names.length; i++) {
+                ZipEntry entry = new ZipEntry(names[i]);
+                entry.setMethod(ZipEntry.STORED);
+                entry.setSize(contents[i].length);
+                CRC32 crc = new CRC32();
+                crc.update(contents[i]);
+                entry.setCrc(crc.getValue());
+                zip.putNextEntry(entry);
+                zip.write(contents[i]);
+                zip.closeEntry();
+            }
+        }
+        return out.toByteArray();
     }
 }

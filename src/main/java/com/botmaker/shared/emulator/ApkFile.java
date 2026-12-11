@@ -42,14 +42,16 @@ import java.util.zip.ZipFile;
  * @param extracted   the temporary folder an archive was extracted to, or {@code null} for a plain {@code .apk}
  * @param versionCode the {@code versionCode} Android compares, {@code 0} when the file says none
  * @param versionName the version people read, or {@code null}
- * @param signer      the SHA-256 of the certificate its APKs are signed with ({@link ApkSigner}), {@code ""} when
- *                    none could be read (a v1-only APK)
+ * @param signer      who signed its APKs, verified ({@link ApkSigner}); {@link #UNSIGNED} when none verifies
  * @param abis        the processors its native code is built for, from the {@code lib/<abi>/} folders of its
  *                    APKs; empty when it has no native code and runs on any
  */
 public record ApkFile(String packageName, String label, List<Path> apks, List<Obb> obbs, Path extracted,
-                      long versionCode, String versionName, String signer, List<String> abis)
+                      long versionCode, String versionName, ApkSigner.Signer signer, List<String> abis)
         implements AutoCloseable {
+
+    /** No signer verified. */
+    public static final ApkSigner.Signer UNSIGNED = new ApkSigner.Signer("", List.of());
 
     /** One expansion file: where it was extracted, and where on the device it goes. */
     public record Obb(Path local, String devicePath) {}
@@ -63,7 +65,7 @@ public record ApkFile(String packageName, String label, List<Path> apks, List<Ob
     public ApkFile {
         apks = List.copyOf(apks);
         obbs = List.copyOf(obbs);
-        signer = signer == null ? "" : signer;
+        signer = signer == null ? UNSIGNED : signer;
         abis = List.copyOf(abis);
     }
 
@@ -175,58 +177,80 @@ public record ApkFile(String packageName, String label, List<Path> apks, List<Ob
     }
 
     /**
-     * The signer of the app in {@code file} ({@code .apk}, {@code .xapk} or {@code .apks}), {@code ""} when none is
-     * read: an archive's first stored APK is read in place, so a pick among files extracts none of them.
+     * The signer of the app in {@code file} ({@code .apk}, {@code .xapk} or {@code .apks}), {@link #UNSIGNED} when
+     * none verifies: an archive's first stored APK is read in place, so a pick among files extracts none of them.
      */
-    public static String signerOf(Path file) {
+    public static ApkSigner.Signer signerOf(Path file) {
         String key;
         try {
             key = file.toAbsolutePath() + "|" + Files.size(file) + "|" + Files.getLastModifiedTime(file).toMillis();
         } catch (IOException e) {
-            return "";
+            return UNSIGNED;
         }
         return SIGNERS.computeIfAbsent(key, unused -> readSigner(file));
     }
 
-    /** {@link #signerOf}'s answers by file, size and time: a compressed archive is extracted to read it. */
-    private static final Map<String, String> SIGNERS = new ConcurrentHashMap<>();
+    /** {@link #signerOf}'s answers by file, size and time: a compressed inner APK is extracted to read it. */
+    private static final Map<String, ApkSigner.Signer> SIGNERS = new ConcurrentHashMap<>();
 
-    private static String readSigner(Path file) {
+    /**
+     * An archive's smallest inner APK is verified: Android installs a base and its splits only when one key signs
+     * all, so any of them names it. A stored one is read in place, a compressed one extracted alone.
+     */
+    private static ApkSigner.Signer readSigner(Path file) {
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-        if (name.endsWith(".apk")) return ApkSigner.sha256(file).orElse("");
+        if (name.endsWith(".apk")) return ApkSigner.read(file).orElse(UNSIGNED);
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
             ApkZip.Reader archive = reader(channel);
-            for (ApkZip.Entry entry : ApkZip.entries(archive)) {
-                if (!entry.name().toLowerCase(Locale.ROOT).endsWith(".apk") || entry.name().startsWith("standalones/")) {
-                    continue;
-                }
-                ApkZip.Reader inner = ApkZip.stored(archive, entry);
-                if (inner == null) continue;
-                var read = ApkSigner.sha256(inner);
-                if (read.isPresent()) return read.get();
+            ApkZip.Entry smallest = ApkZip.entries(archive).stream()
+                    .filter(e -> e.name().toLowerCase(Locale.ROOT).endsWith(".apk"))
+                    .filter(e -> !e.name().replace('\\', '/').startsWith("standalones/"))
+                    // A ZIP size is unsigned: an asset pack over 2 GB reads negative as an int.
+                    .min(Comparator.comparingLong(e -> Integer.toUnsignedLong(e.uncompressedSize()))).orElse(null);
+            if (smallest == null) return UNSIGNED;
+            ApkZip.Reader inner = ApkZip.stored(archive, smallest);
+            if (inner != null) return ApkSigner.read(inner).orElse(UNSIGNED);
+            return extractedSigner(file, smallest.name());
+        } catch (IOException | RuntimeException e) {
+            return UNSIGNED;
+        }
+    }
+
+    private static ApkSigner.Signer extractedSigner(Path archive, String entryName) throws IOException {
+        Files.createDirectories(UserDirs.cache());
+        Path copy = Files.createTempFile(UserDirs.cache(), "signer-", ".apk");
+        try (ZipFile zip = new ZipFile(archive.toFile())) {
+            ZipEntry entry = zip.getEntry(entryName);
+            if (entry == null) return UNSIGNED;
+            try (InputStream in = zip.getInputStream(entry)) {
+                Files.copy(in, copy, StandardCopyOption.REPLACE_EXISTING);
             }
-        } catch (IOException ignored) {
-            // unreadable: no signer
-        }
-        try (ApkFile apk = open(file)) {
-            return apk.signer(); // every inner APK compressed: extracted after all
-        } catch (IOException e) {
-            return "";
+            return ApkSigner.read(copy).orElse(UNSIGNED);
+        } finally {
+            Files.deleteIfExists(copy);
         }
     }
 
-    /** Whether {@code signer} is blank (any accepted) or the one that signed {@code file}. */
+    /** Whether {@code signer} is blank (any accepted) or the key, or a key rotated from it, that signed {@code file}. */
     public static boolean signedBy(Path file, String signer) {
-        return signer == null || signer.isBlank() || signer.equalsIgnoreCase(signerOf(file));
+        return signer == null || signer.isBlank() || signerOf(file).accepts(signer);
     }
 
-    /** The first signer read among {@code apks}: Android installs a base and its splits only when one key signs all. */
-    private static String signer(List<Path> apks) {
-        for (Path apk : apks) {
-            var read = ApkSigner.sha256(apk);
-            if (read.isPresent()) return read.get();
+    /**
+     * The signer of the smallest of {@code apks}: Android installs a base and its splits only when one key signs all,
+     * and checks each itself, so any names it, and an asset pack may weigh gigabytes.
+     */
+    private static ApkSigner.Signer signer(List<Path> apks) {
+        return apks.stream().min(Comparator.comparingLong(ApkFile::sizeOrMax))
+                .flatMap(ApkSigner::read).orElse(UNSIGNED);
+    }
+
+    private static long sizeOrMax(Path file) {
+        try {
+            return Files.size(file);
+        } catch (IOException e) {
+            return Long.MAX_VALUE;
         }
-        return "";
     }
 
     /** The ABIs of the {@code lib/<abi>/} folders across {@code apks}, each once, in the order found. */
