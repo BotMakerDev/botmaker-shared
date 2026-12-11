@@ -70,7 +70,12 @@ the instance's Google Play and polls `pm list packages` until the user has press
 SHA-256 of the certificate the bot's map was made on, 2026-12-11), `fromFile` refuses an APK whose verified signer
 (`ApkSigner`, through Google's apksig: every scheme must verify and name one key or the keys it was rotated from)
 is neither that key nor rotated from it, and any APK whose native
-code (`ApkFile.abis`, its `lib/<abi>/` folders) the device's `ro.product.cpu.abilist` does not list. Both read the instance's
+code (`ApkFile.abis`, its `lib/<abi>/` folders) the device's `ro.product.cpu.abilist` does not list. An installed
+game's signer (`ApkSigner.installed`) is verified at the device's own API level, as its Android did at install; a copy
+that does not verify there is `Installed.unverified()`, which a pinned run treats as another key. Google Play's newest
+`versionCode` is kept an hour per package and processors (`PlayDownload.newestVersionKept`, `PlayVersions`), what a run
+asks before it starts; `AndroidInstall.updateUnattended` updates from the library or Play's files only, never the Play
+app or a store page, which would wait on the user. Both read the instance's
 apps again afterwards, so the game's card has its name and icon. `EmulatorPlatform.newInstance` says how a product
 adds an instance (`NewInstance`): `ldconsole add`, `memuc create 96`, `MuMuManager create -n 1`, or the product's
 own manager for BlueStacks (`HD-MultiInstanceManager`). A create counts as done when

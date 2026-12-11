@@ -111,11 +111,23 @@ public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLi
 
     @Override
     public Result update(Consumer<String> progress) {
-        return onDevice(progress, null, device -> update(device, progress));
+        return onDevice(progress, null, device -> update(device, progress, true));
     }
 
-    private Result update(Device device, Consumer<String> progress) {
+    /**
+     * {@link #update} with nobody to press anything (2026-12-11, a run's update before it starts): from the library,
+     * Google Play's files or APKPure when acknowledged, never the Play app or a store page, which wait on the user.
+     * A game not installed is left alone.
+     */
+    public Result updateUnattended(Consumer<String> progress) {
+        return onDevice(progress, null, device -> update(device, progress, false));
+    }
+
+    private Result update(Device device, Consumer<String> progress, boolean attended) {
         long installed = device.facts().installedVersion();
+        if (installed < 0 && !attended) {
+            return new Result(Outcome.FAILED, name() + " is not on " + device.live().name() + ": nothing to update.");
+        }
         if (installed < 0) return obtainAndInstall(device, progress, Outcome.INSTALLED);
         Optional<ApkLibrary.Entry> kept = library.newest(pkg(), device.facts().abis())
                 .filter(entry -> entry.newerThan(installed)).filter(this::signedRight);
@@ -154,6 +166,11 @@ public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLi
             } else {
                 report(progress, fetched.message());
             }
+        }
+        if (!attended) {
+            return new Result(Outcome.FAILED, newest.isPresent()
+                    ? "Google Play's newest " + name() + " (" + newest.getAsLong() + ") could not be fetched."
+                    : "Google Play did not say whether a newer " + name() + " exists.");
         }
         if (device.facts().hasPlay()) {
             return result(EmulatorInstall.openStorePage(device.live(), pkg(), name()), Outcome.WAITING_FOR_USER,

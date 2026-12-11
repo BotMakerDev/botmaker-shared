@@ -14,6 +14,15 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **Play's newest version is kept an hour; an update can run unattended** (2026-12-11, plan
+  `2026-12-11-working-game-app.md` phase 3): `PlayDownload.newestVersionKept` answers from what Play said within the
+  hour, per package and processors, a silent Play included but not an ask a stop cut short, kept in
+  `<cache>/play-versions.tsv` for the next run's process (`newestVersion` still asks, and refreshes it).
+  `AndroidInstall.updateUnattended` updates from the library, Play's files or an acknowledged APKPure only, and fails
+  instead of opening the Play app or a store page. `ApkSigner.installed` now answers `Installed` (copied, and the
+  signer verified at the device's own API level; a level not read is no reading), so a copied APK that does not
+  verify is told from one not copied.
+
 - **An install refuses a game from another signer or for another processor** (2026-12-11, plan
   `2026-12-11-working-game-app.md` phase 1): `ApkSigner` verifies an APK with Google's apksig 9.5.3 (a new
   dependency, from Google's Maven, now a repository of this pom) and answers its `Signer`: the SHA-256 of the signing

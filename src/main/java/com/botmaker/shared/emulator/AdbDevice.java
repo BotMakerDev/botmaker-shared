@@ -343,7 +343,7 @@ public final class AdbDevice implements AutoCloseable {
     }
 
     /** The device's API level, read once; 0 when it does not say, so the oldest way is taken. */
-    private int apiLevel() {
+    int apiLevel() {
         int known = apiLevel;
         if (known >= 0) return known;
         int read;

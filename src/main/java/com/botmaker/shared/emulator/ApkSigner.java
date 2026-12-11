@@ -69,8 +69,13 @@ public final class ApkSigner {
 
     /** The signer of the APK file {@code apk} on this computer. */
     public static Optional<Signer> read(Path apk) {
+        return read(apk, 0);
+    }
+
+    /** The signer of {@code apk} as an Android of API level {@code sdk} checks it; every level when it is 0 or less. */
+    static Optional<Signer> read(Path apk, int sdk) {
         try (FileChannel channel = FileChannel.open(apk, StandardOpenOption.READ)) {
-            return verify(DataSources.asDataSource(channel));
+            return verify(DataSources.asDataSource(channel), sdk);
         } catch (IOException | RuntimeException e) {
             return Optional.empty();
         }
@@ -79,37 +84,57 @@ public final class ApkSigner {
     /** The signer of the APK {@code reader} reads. */
     static Optional<Signer> read(ApkZip.Reader reader) {
         long size = reader.size();
-        return size <= 0 ? Optional.empty() : verify(new ReaderSource(reader, 0, size));
+        return size <= 0 ? Optional.empty() : verify(new ReaderSource(reader, 0, size), 0);
     }
 
     /**
-     * The signer of {@code packageName}'s installed base APK on {@code device}: the file is copied here and
-     * verified, once per installed file (its on-device path changes with each install).
+     * What {@link #installed} found of an installed game.
+     *
+     * @param copied whether its base APK reached this computer; one copied whose signer is empty did not verify
+     * @param signer its signer, verified at the device's own API level
      */
-    public static Optional<Signer> installed(AdbDevice device, String packageName) {
+    public record Installed(boolean copied, Optional<Signer> signer) {
+        public static final Installed UNREAD = new Installed(false, Optional.empty());
+
+        /** Copied, yet not signed as Android checks it on that device: not the file Android installed, or broken. */
+        public boolean unverified() {
+            return copied && signer.isEmpty();
+        }
+    }
+
+    /**
+     * The signer of {@code packageName}'s installed base APK on {@code device}: the file is copied here and verified at
+     * the device's API level only, as its Android did at install (a scheme only older Androids check is no reason to
+     * doubt it, 2026-12-11), once per installed file (its on-device path changes with each install).
+     */
+    public static Installed installed(AdbDevice device, String packageName) {
         String path = device.apkPath(packageName);
-        if (path == null) return Optional.empty();
+        if (path == null) return Installed.UNREAD;
         String key = device.endpoint() + "|" + path + "|" + device.fileSize(path);
-        Optional<Signer> known = INSTALLED.get(key);
+        Installed known = INSTALLED.get(key);
         if (known != null) return known;
-        Optional<Signer> read = pulled(device, path);
-        if (read.isPresent()) INSTALLED.put(key, read);
+        // A level not read would check every Android's schemes, and doubt a file the device's own Android accepted.
+        int sdk = device.apiLevel();
+        if (sdk <= 0) return Installed.UNREAD;
+        Installed read = pulled(device, path, sdk);
+        if (read.copied()) INSTALLED.put(key, read);
         return read;
     }
 
     /** {@link #installed}'s answers by device, on-device path and size. */
-    private static final Map<String, Optional<Signer>> INSTALLED = new ConcurrentHashMap<>();
+    private static final Map<String, Installed> INSTALLED = new ConcurrentHashMap<>();
 
-    private static Optional<Signer> pulled(AdbDevice device, String path) {
+    private static Installed pulled(AdbDevice device, String path, int sdk) {
         Path dir = null;
         try {
             Files.createDirectories(UserDirs.cache());
             dir = Files.createTempDirectory(UserDirs.cache(), "signer-");
             File copy = dir.resolve("base.apk").toFile();
             device.pull(path, copy);
-            return read(copy.toPath());
+            if (!copy.isFile() || copy.length() == 0) return Installed.UNREAD;
+            return new Installed(true, read(copy.toPath(), sdk));
         } catch (IOException | RuntimeException e) {
-            return Optional.empty();
+            return Installed.UNREAD;
         } finally {
             if (dir != null) {
                 try {
@@ -122,9 +147,11 @@ public final class ApkSigner {
         }
     }
 
-    private static Optional<Signer> verify(DataSource apk) {
+    private static Optional<Signer> verify(DataSource apk, int sdk) {
         try {
-            return signer(new ApkVerifier.Builder(apk).build().verify());
+            ApkVerifier.Builder verifier = new ApkVerifier.Builder(apk);
+            if (sdk > 0) verifier.setMinCheckedPlatformVersion(sdk).setMaxCheckedPlatformVersion(sdk);
+            return signer(verifier.build().verify());
         } catch (Exception | LinkageError | OutOfMemoryError e) {
             // A crafted file whose directory claims more than memory holds is no signer either: fails closed.
             return Optional.empty();

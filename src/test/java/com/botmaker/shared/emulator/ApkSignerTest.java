@@ -100,6 +100,20 @@ class ApkSignerTest {
         assertEquals(Optional.empty(), ApkSigner.read(apk), "the signature no longer verifies");
     }
 
+    /**
+     * An APK with no v1 signature and no minSdk fails for the Androids before 7, which check only v1; the device's own
+     * Android checks v2 and v3, as at its install.
+     */
+    @Test
+    void anInstalledApkIsVerifiedAtItsDevicesApiLevel(@TempDir Path dir) throws Exception {
+        Path apk = sign(dir, base(), List.of(first), null, false);
+
+        assertEquals(Optional.empty(), ApkSigner.read(apk), "every Android level: v1 is missing");
+        assertEquals(first.sha256(), ApkSigner.read(apk, 30).orElseThrow().sha256(), "Android 11 checks v2 and v3");
+        assertTrue(new ApkSigner.Installed(true, Optional.empty()).unverified());
+        assertFalse(ApkSigner.Installed.UNREAD.unverified(), "nothing copied is not unverified");
+    }
+
     @Test
     void aRotatedKeyStillAcceptsThePinOfTheKeyItWasRotatedFrom(@TempDir Path dir) throws Exception {
         SigningCertificateLineage lineage = new SigningCertificateLineage.Builder(lineageSigner(first),
@@ -179,6 +193,12 @@ class ApkSignerTest {
     /** {@code unsigned} signed by {@code signers} (several only with a rotation {@code lineage}), with v1, v2 and v3. */
     private static Path sign(Path dir, byte[] unsigned, List<Key> signers, SigningCertificateLineage lineage)
             throws Exception {
+        return sign(dir, unsigned, signers, lineage, true);
+    }
+
+    /** As above; v1 only when {@code v1}. */
+    private static Path sign(Path dir, byte[] unsigned, List<Key> signers, SigningCertificateLineage lineage,
+                             boolean v1) throws Exception {
         Files.createDirectories(dir);
         Path in = dir.resolve("unsigned.apk");
         Path out = dir.resolve("signed.apk");
@@ -190,7 +210,7 @@ class ApkSignerTest {
                 .toList();
         com.android.apksig.ApkSigner.Builder builder = new com.android.apksig.ApkSigner.Builder(configs)
                 .setInputApk(in.toFile()).setOutputApk(out.toFile())
-                .setV1SigningEnabled(true).setV2SigningEnabled(true).setV3SigningEnabled(true);
+                .setV1SigningEnabled(v1).setV2SigningEnabled(true).setV3SigningEnabled(true);
         if (lineage != null) builder.setSigningCertificateLineage(lineage);
         builder.build().sign();
         return out;

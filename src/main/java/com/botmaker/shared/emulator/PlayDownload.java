@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -138,6 +139,24 @@ public final class PlayDownload {
      * downloads a whole game.
      */
     public static OptionalLong newestVersion(String packageName, List<String> abis, Consumer<String> progress) {
+        OptionalLong code = asked(packageName, abis, progress);
+        KEPT.put(packageName, abis, code);
+        return code;
+    }
+
+    /**
+     * {@link #newestVersion}, answered from what Play said within the hour when it was asked (2026-12-11): what a run
+     * asks before it starts, so several runs in an hour ask once. A silent Play is kept as well.
+     */
+    public static OptionalLong newestVersionKept(String packageName, List<String> abis, Consumer<String> progress) {
+        return KEPT.answer(packageName, abis, () -> asked(packageName, abis, progress));
+    }
+
+    // In the cache folder: a run is a process of its own, and the next one reads what this one asked.
+    private static final PlayVersions KEPT = new PlayVersions(Clock.systemUTC(), PlayVersions.KEEP,
+            UserDirs.cache().resolve("play-versions.tsv"));
+
+    private static OptionalLong asked(String packageName, List<String> abis, Consumer<String> progress) {
         if (packageName == null || !PlayStoreSearch.PACKAGE.matcher(packageName).matches()) return OptionalLong.empty();
         Optional<Path> goopdl = goopdl(progress, why -> report(progress, why));
         if (goopdl.isEmpty()) return OptionalLong.empty();
