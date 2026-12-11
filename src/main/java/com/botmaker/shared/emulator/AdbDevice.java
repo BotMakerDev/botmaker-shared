@@ -553,7 +553,7 @@ public final class AdbDevice implements AutoCloseable {
     }
 
     /** Ranged reads of {@code packageName}'s base APK, or {@code null} when it has none. */
-    private ApkZip.Reader apkReader(String packageName) {
+    ApkZip.Reader apkReader(String packageName) {
         String path = apkPath(packageName);
         if (path == null) {
             return null;

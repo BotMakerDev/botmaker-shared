@@ -66,7 +66,10 @@ the `details?id=` links rather than the page's generated class names. `EmulatorI
 instance up (`EmulatorReadiness.bringUp`, the start-and-wait the launcher uses too), opens `market://details` in
 the instance's Google Play and polls `pm list packages` until the user has pressed Install there;
 `fromFile` sends an `.apk`, or an `.xapk`/`.apks`'s splits (`install-multiple`) and `Android/obb` data, which
-`ApkFile` unpacks and names out of the APKs' own manifests (`ApkLabel.manifestPackage`). Both read the instance's
+`ApkFile` unpacks and names out of the APKs' own manifests (`ApkLabel.manifestPackage`). Given a signer (the
+SHA-256 of the certificate the bot's map was made on, 2026-12-11), `fromFile` refuses an APK whose signing block
+(`ApkSigner`, v3 else v2; Android verifies the signature itself at install) names another, and any APK whose native
+code (`ApkFile.abis`, its `lib/<abi>/` folders) the device's `ro.product.cpu.abilist` does not list. Both read the instance's
 apps again afterwards, so the game's card has its name and icon. `EmulatorPlatform.newInstance` says how a product
 adds an instance (`NewInstance`): `ldconsole add`, `memuc create 96`, `MuMuManager create -n 1`, or the product's
 own manager for BlueStacks (`HD-MultiInstanceManager`). A create counts as done when

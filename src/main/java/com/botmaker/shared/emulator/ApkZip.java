@@ -45,22 +45,39 @@ final class ApkZip {
     /** Every entry in the archive's central directory, or an empty list when it can't be read. */
     static List<Entry> entries(Reader reader) {
         try {
-            long size = reader.size();
-            if (size <= 0) return List.of();
-            int tailLength = (int) Math.min(size, EOCD_MAX);
-            byte[] tail = reader.read(size - tailLength, tailLength);
-            int eocd = lastSignature(tail, EOCD_SIG);
-            if (eocd < 0 || eocd + 20 > tail.length) return List.of();
-            int centralSize = int32(tail, eocd + 12);
-            long centralOffset = uint32(tail, eocd + 16);
-            // 0xFFFFFFFF in either field means the real value is in a Zip64 record. Bail rather than mis-read.
-            if (centralSize <= 0 || centralSize > CENTRAL_MAX || centralOffset <= 0 || centralOffset >= size) {
-                return List.of();
-            }
-            return parseCentral(reader.read(centralOffset, centralSize));
+            long[] central = central(reader);
+            return central == null ? List.of() : parseCentral(reader.read(central[0], (int) central[1]));
         } catch (Exception e) {
             return List.of();
         }
+    }
+
+    /**
+     * Where the central directory starts, or {@code -1}: what sits just before it is the APK Signing Block
+     * ({@link ApkSigner}).
+     */
+    static long centralOffset(Reader reader) {
+        try {
+            long[] central = central(reader);
+            return central == null ? -1 : central[0];
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /** The central directory's offset and size, or {@code null}. */
+    private static long[] central(Reader reader) {
+        long size = reader.size();
+        if (size <= 0) return null;
+        int tailLength = (int) Math.min(size, EOCD_MAX);
+        byte[] tail = reader.read(size - tailLength, tailLength);
+        int eocd = lastSignature(tail, EOCD_SIG);
+        if (eocd < 0 || eocd + 20 > tail.length) return null;
+        int centralSize = int32(tail, eocd + 12);
+        long centralOffset = uint32(tail, eocd + 16);
+        // 0xFFFFFFFF in either field means the real value is in a Zip64 record. Bail rather than mis-read.
+        if (centralSize <= 0 || centralSize > CENTRAL_MAX || centralOffset <= 0 || centralOffset >= size) return null;
+        return new long[]{centralOffset, centralSize};
     }
 
     static List<Entry> parseCentral(byte[] central) {
@@ -111,6 +128,34 @@ final class ApkZip {
                 case 0 -> data;
                 case 8 -> inflate(data, entry.uncompressedSize());
                 default -> null;
+            };
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Reads of {@code entry}'s own bytes inside the archive, when it is stored uncompressed (an APK inside an
+     * {@code .xapk} usually is), else {@code null}: what reads an inner APK in place, with nothing extracted.
+     */
+    static Reader stored(Reader reader, Entry entry) {
+        try {
+            if (entry == null || entry.method() != 0 || entry.compressedSize() <= 0) return null;
+            byte[] header = reader.read(entry.localOffset(), 30);
+            if (header.length < 30 || int32(header, 0) != LOCAL_SIG) return null;
+            long dataAt = entry.localOffset() + 30 + uint16(header, 26) + uint16(header, 28);
+            long size = Integer.toUnsignedLong(entry.compressedSize());
+            return new Reader() {
+                @Override
+                public long size() {
+                    return size;
+                }
+
+                @Override
+                public byte[] read(long offset, int length) {
+                    if (offset < 0 || offset >= size) return new byte[0];
+                    return reader.read(dataAt + offset, (int) Math.min(length, size - offset));
+                }
             };
         } catch (Exception e) {
             return null;

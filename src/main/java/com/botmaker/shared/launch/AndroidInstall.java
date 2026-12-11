@@ -43,8 +43,12 @@ import java.util.function.Function;
  *
  * <p>Each result says which of these served it ({@link Source}). A file the user names goes in through
  * {@link #fromFile}.
+ *
+ * <p>{@code signer}, when set, is the SHA-256 of the certificate the game must be signed with (2026-12-11): every file
+ * installed is checked against it ({@link EmulatorInstall#fromFile}), whichever source gave it. Google Play's app
+ * installs only what Play signed.
  */
-public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLibrary library)
+public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLibrary library, String signer)
         implements GameInstall {
 
     /** Where an Android game's file came from, said at the end of a result. */
@@ -77,8 +81,22 @@ public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLi
     private static final Duration PAGE_TIMEOUT = Duration.ofMinutes(15);
     private static final Duration PAGE_POLL = Duration.ofSeconds(3);
 
+    public AndroidInstall {
+        signer = signer == null ? "" : signer.strip();
+    }
+
     AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged) {
         this(spec, apkPureAcknowledged, ApkLibrary.shared());
+    }
+
+    /** Any signer accepted. */
+    public AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLibrary library) {
+        this(spec, apkPureAcknowledged, library, "");
+    }
+
+    /** This install, accepting only files signed by {@code sha256}; blank accepts any. */
+    public AndroidInstall signedBy(String sha256) {
+        return new AndroidInstall(spec, apkPureAcknowledged, library, sha256);
     }
 
     @Override
@@ -100,7 +118,7 @@ public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLi
         long installed = device.facts().installedVersion();
         if (installed < 0) return obtainAndInstall(device, progress, Outcome.INSTALLED);
         Optional<ApkLibrary.Entry> kept = library.newest(pkg(), device.facts().abis())
-                .filter(entry -> entry.newerThan(installed));
+                .filter(entry -> entry.newerThan(installed)).filter(this::signedRight);
         if (kept.isPresent()) return install(device, kept.get().file(), progress, Outcome.UPDATED, Source.LIBRARY);
         // Asked before a download: a whole game is gigabytes, too much to learn it is the one installed.
         OptionalLong newest = PlayDownload.newestVersion(pkg(), device.facts().abis(), progress);
@@ -158,6 +176,9 @@ public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLi
                     return new Result(Outcome.FAILED, file.getFileName() + " is " + apk.packageName() + ", not "
                             + pkg() + ".");
                 }
+                // A file from another signer never enters the library either: it would be picked ahead of Play's.
+                Optional<String> wrong = EmulatorInstall.wrongSigner(apk, signer);
+                if (wrong.isPresent()) return new Result(Outcome.FAILED, wrong.get());
             }
             entry = library.add(file);
         } catch (IOException e) {
@@ -193,7 +214,7 @@ public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLi
             }
             report(progress, pressed.message());
         }
-        Optional<ApkLibrary.Entry> kept = library.newest(pkg(), device.facts().abis());
+        Optional<ApkLibrary.Entry> kept = library.newest(pkg(), device.facts().abis()).filter(this::signedRight);
         if (kept.isPresent()) return install(device, kept.get().file(), progress, outcome, Source.LIBRARY);
         ApkDownload.Result fromPlay = PlayDownload.fetch(pkg(), device.facts().abis(), library, progress);
         if (Thread.currentThread().isInterrupted()) return stopped();
@@ -269,10 +290,20 @@ public record AndroidInstall(LaunchSpec spec, boolean apkPureAcknowledged, ApkLi
                 + "it, install it from the file.");
     }
 
+    /**
+     * Whether a kept file is signed by {@link #signer}, any when it is blank: a kept file from another signer is passed
+     * over, so the sources after the library still give the genuine game.
+     */
+    private boolean signedRight(ApkLibrary.Entry entry) {
+        if (ApkFile.signedBy(entry.file(), signer)) return true;
+        Diag.log("[Emulator] passed over " + entry.file() + ": not signed by the game's publisher");
+        return false;
+    }
+
     /** Installs {@code file}, which the library keeps from being deleted meanwhile. */
     private Result install(Device device, Path file, Consumer<String> progress, Outcome outcome, Source source) {
         try (ApkLibrary.Lease reading = ApkLibrary.installing(file)) {
-            return result(EmulatorInstall.fromFile(device.live(), file, progress), outcome, source);
+            return result(EmulatorInstall.fromFile(device.live(), file, signer, progress), outcome, source);
         }
     }
 

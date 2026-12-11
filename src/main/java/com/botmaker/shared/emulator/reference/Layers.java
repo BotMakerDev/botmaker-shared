@@ -179,23 +179,28 @@ public final class Layers {
 
     /**
      * Installs {@code file} on {@code instance}: plainly on any device, and on a reference as a game layer
-     * ({@link #game}), so the game outlives the read-only copy it was asked on.
+     * ({@link #game}), so the game outlives the read-only copy it was asked on. {@code signer} as
+     * {@link EmulatorInstall#fromFile} takes it.
      */
-    public static EmulatorInstall.Result fromFile(EmulatorInstance instance, Path file, Consumer<String> progress) {
+    public static EmulatorInstall.Result fromFile(EmulatorInstance instance, Path file, String signer,
+                                                  Consumer<String> progress) {
         Optional<ReferenceDevice> reference = referenceOf(instance);
-        if (reference.isEmpty()) return EmulatorInstall.fromFile(instance, file, progress);
+        if (reference.isEmpty()) return EmulatorInstall.fromFile(instance, file, signer, progress);
         Optional<String> refused = refusal(instance);
         if (refused.isPresent()) return new EmulatorInstall.Result(false, null, null, refused.get());
         String packageName;
         try (ApkFile apk = ApkFile.open(file)) {
             packageName = apk.packageName();
+            // Refused before the writable boot it would otherwise wait for.
+            Optional<String> wrong = EmulatorInstall.wrongSigner(apk, signer);
+            if (wrong.isPresent()) return new EmulatorInstall.Result(false, packageName, null, wrong.get());
         } catch (IOException e) {
             return new EmulatorInstall.Result(false, null, null, e.getMessage());
         }
         EmulatorInstall.Result[] done = new EmulatorInstall.Result[1];
         Consumer<String> say = progress == null ? line -> {} : progress;
         Outcome saved = game(reference.get(), packageName, writable -> {
-            done[0] = EmulatorInstall.fromFile(writable, file, progress);
+            done[0] = EmulatorInstall.fromFile(writable, file, signer, progress);
             return done[0].ok();
         }, say);
         return switch (saved) {

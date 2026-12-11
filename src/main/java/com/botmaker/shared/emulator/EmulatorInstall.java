@@ -175,9 +175,11 @@ public final class EmulatorInstall {
      * Installs the app in {@code file} ({@code .apk}, {@code .xapk} or {@code .apks}) on {@code instance}, with its
      * {@code Android/obb} data when the archive carries some, replacing an older version.
      *
+     * @param signer   the SHA-256 of the certificate the app must be signed with ({@link ApkSigner}), the one the
+     *                 bot's map was made on; blank accepts any
      * @param progress optional narration, called on the calling thread
      */
-    public static Result fromFile(EmulatorInstance instance, Path file, Consumer<String> progress) {
+    public static Result fromFile(EmulatorInstance instance, Path file, String signer, Consumer<String> progress) {
         ApkFile apk;
         try {
             apk = ApkFile.open(file);
@@ -185,11 +187,16 @@ public final class EmulatorInstall {
             return Result.failed(e.getMessage());
         }
         try (apk) {
+            Optional<String> wrongSigner = wrongSigner(apk, signer);
+            if (wrongSigner.isPresent()) return Result.failed(wrongSigner.get());
             Optional<EmulatorInstance> ready = EmulatorReadiness.bringUp(instance, progress);
             if (Thread.currentThread().isInterrupted()) return Result.failed("Stopped before installing " + apk.display() + ".");
             if (ready.isEmpty()) return Result.failed(EmulatorReadiness.notReady(instance));
             EmulatorInstance live = ready.get();
             try (AdbDevice device = AdbDevice.connect(live.adb())) {
+                List<String> deviceAbis = abis(device.shell("getprop ro.product.cpu.abilist"),
+                        device.shell("getprop ro.product.cpu.abi"));
+                if (!ApkFile.runsOn(apk.abis(), deviceAbis)) return Result.failed(wrongAbi(apk, live, deviceAbis));
                 long installed = device.installedVersion(apk.packageName());
                 if (apk.versionCode() > 0 && installed > apk.versionCode()) {
                     return Result.failed(apk.display() + " " + apk.version() + " is older than the version on "
@@ -213,6 +220,27 @@ public final class EmulatorInstall {
                 return Result.failed("Android refused " + apk.display() + " on " + live.name() + ": " + reason(e));
             }
         }
+    }
+
+    /**
+     * Why {@code apk} is refused for its signer, or empty: a blank {@code signer} accepts any; a set one refuses an
+     * APK signed by another key, or one whose signer cannot be read. Pure.
+     */
+    public static Optional<String> wrongSigner(ApkFile apk, String signer) {
+        if (signer == null || signer.isBlank() || signer.equalsIgnoreCase(apk.signer())) return Optional.empty();
+        if (apk.signer().isEmpty()) {
+            return Optional.of(apk.display() + " " + apk.version() + " carries no signature BotMaker can read, so it "
+                    + "can't be checked against the game this bot was mapped on. Get it from Google Play instead.");
+        }
+        return Optional.of(apk.display() + " " + apk.version() + " is signed by another publisher than the game this "
+                + "bot was mapped on: it is a repackaged or different app. Get it from Google Play instead.");
+    }
+
+    /** Why {@code apk} cannot run on {@code live}. Pure. */
+    static String wrongAbi(ApkFile apk, EmulatorInstance live, List<String> deviceAbis) {
+        return apk.display() + " " + apk.version() + " is built for " + String.join(", ", apk.abis()) + ", and "
+                + live.name() + " runs " + String.join(", ", deviceAbis) + ". Get the build for "
+                + deviceAbis.getFirst() + " instead.";
     }
 
     /**

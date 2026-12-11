@@ -15,8 +15,12 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -38,9 +42,13 @@ import java.util.zip.ZipFile;
  * @param extracted   the temporary folder an archive was extracted to, or {@code null} for a plain {@code .apk}
  * @param versionCode the {@code versionCode} Android compares, {@code 0} when the file says none
  * @param versionName the version people read, or {@code null}
+ * @param signer      the SHA-256 of the certificate its APKs are signed with ({@link ApkSigner}), {@code ""} when
+ *                    none could be read (a v1-only APK)
+ * @param abis        the processors its native code is built for, from the {@code lib/<abi>/} folders of its
+ *                    APKs; empty when it has no native code and runs on any
  */
 public record ApkFile(String packageName, String label, List<Path> apks, List<Obb> obbs, Path extracted,
-                      long versionCode, String versionName)
+                      long versionCode, String versionName, String signer, List<String> abis)
         implements AutoCloseable {
 
     /** One expansion file: where it was extracted, and where on the device it goes. */
@@ -55,6 +63,8 @@ public record ApkFile(String packageName, String label, List<Path> apks, List<Ob
     public ApkFile {
         apks = List.copyOf(apks);
         obbs = List.copyOf(obbs);
+        signer = signer == null ? "" : signer;
+        abis = List.copyOf(abis);
     }
 
     /**
@@ -67,7 +77,7 @@ public record ApkFile(String packageName, String label, List<Path> apks, List<Ob
             ApkLabel.ApkFacts facts = facts(file);
             if (facts == null) throw new IOException(file.getFileName() + " isn't an Android app (no manifest in it).");
             return new ApkFile(facts.packageName(), facts.label(), List.of(file), List.of(), null,
-                    facts.version().code(), facts.version().name());
+                    facts.version().code(), facts.version().name(), signer(List.of(file)), abis(List.of(file)));
         }
         if (name.endsWith(".xapk") || name.endsWith(".apks")) return openArchive(file);
         throw new IOException(file.getFileName() + " isn't an .apk, .xapk or .apks file.");
@@ -120,7 +130,7 @@ public record ApkFile(String packageName, String label, List<Path> apks, List<Ob
             if (code == 0) code = number(group(JSON_VERSION_CODE, manifestJson));
             if (version == null) version = group(JSON_VERSION_NAME, manifestJson);
             if (pkg == null) throw new IOException(file.getFileName() + " doesn't say which app it is.");
-            return new ApkFile(pkg, label, apks, obbs, folder, code, version);
+            return new ApkFile(pkg, label, apks, obbs, folder, code, version, signer(apks), abis(apks));
         } catch (IOException | RuntimeException e) {
             delete(folder);
             throw e instanceof IOException io ? io : new IOException(file.getFileName() + " can't be read: "
@@ -164,8 +174,94 @@ public record ApkFile(String packageName, String label, List<Path> apks, List<Ob
         }
     }
 
+    /**
+     * The signer of the app in {@code file} ({@code .apk}, {@code .xapk} or {@code .apks}), {@code ""} when none is
+     * read: an archive's first stored APK is read in place, so a pick among files extracts none of them.
+     */
+    public static String signerOf(Path file) {
+        String key;
+        try {
+            key = file.toAbsolutePath() + "|" + Files.size(file) + "|" + Files.getLastModifiedTime(file).toMillis();
+        } catch (IOException e) {
+            return "";
+        }
+        return SIGNERS.computeIfAbsent(key, unused -> readSigner(file));
+    }
+
+    /** {@link #signerOf}'s answers by file, size and time: a compressed archive is extracted to read it. */
+    private static final Map<String, String> SIGNERS = new ConcurrentHashMap<>();
+
+    private static String readSigner(Path file) {
+        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (name.endsWith(".apk")) return ApkSigner.sha256(file).orElse("");
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+            ApkZip.Reader archive = reader(channel);
+            for (ApkZip.Entry entry : ApkZip.entries(archive)) {
+                if (!entry.name().toLowerCase(Locale.ROOT).endsWith(".apk") || entry.name().startsWith("standalones/")) {
+                    continue;
+                }
+                ApkZip.Reader inner = ApkZip.stored(archive, entry);
+                if (inner == null) continue;
+                var read = ApkSigner.sha256(inner);
+                if (read.isPresent()) return read.get();
+            }
+        } catch (IOException ignored) {
+            // unreadable: no signer
+        }
+        try (ApkFile apk = open(file)) {
+            return apk.signer(); // every inner APK compressed: extracted after all
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /** Whether {@code signer} is blank (any accepted) or the one that signed {@code file}. */
+    public static boolean signedBy(Path file, String signer) {
+        return signer == null || signer.isBlank() || signer.equalsIgnoreCase(signerOf(file));
+    }
+
+    /** The first signer read among {@code apks}: Android installs a base and its splits only when one key signs all. */
+    private static String signer(List<Path> apks) {
+        for (Path apk : apks) {
+            var read = ApkSigner.sha256(apk);
+            if (read.isPresent()) return read.get();
+        }
+        return "";
+    }
+
+    /** The ABIs of the {@code lib/<abi>/} folders across {@code apks}, each once, in the order found. */
+    private static List<String> abis(List<Path> apks) {
+        Set<String> abis = new LinkedHashSet<>();
+        for (Path apk : apks) {
+            try (FileChannel channel = FileChannel.open(apk, StandardOpenOption.READ)) {
+                for (ApkZip.Entry entry : ApkZip.entries(reader(channel))) {
+                    String abi = abiOf(entry.name());
+                    if (abi != null) abis.add(abi);
+                }
+            } catch (IOException ignored) {
+                // an APK that cannot be read again adds no ABI; its install fails on its own
+            }
+        }
+        return List.copyOf(abis);
+    }
+
+    /** {@code arm64-v8a} for {@code lib/arm64-v8a/libgame.so}, else {@code null}. Pure. */
+    static String abiOf(String entryName) {
+        if (!entryName.startsWith("lib/") || !entryName.endsWith(".so")) return null;
+        int slash = entryName.indexOf('/', 4);
+        return slash <= 4 ? null : entryName.substring(4, slash);
+    }
+
+    /**
+     * Whether a device that runs {@code deviceAbis} (best first; empty when unknown) runs an app built for
+     * {@code appAbis}: an app without native code, or an unknown device, always. Pure.
+     */
+    public static boolean runsOn(List<String> appAbis, List<String> deviceAbis) {
+        return appAbis.isEmpty() || deviceAbis.isEmpty() || appAbis.stream().anyMatch(deviceAbis::contains);
+    }
+
     /** Ranged reads of a file on this computer: the same {@link ApkZip.Reader} the device's APKs are read through. */
-    private static ApkZip.Reader reader(FileChannel channel) {
+    static ApkZip.Reader reader(FileChannel channel) {
         return new ApkZip.Reader() {
             @Override
             public long size() {

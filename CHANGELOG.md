@@ -14,6 +14,13 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **An install refuses a game from another signer or for another processor** (2026-12-11, plan
+  `2026-12-11-working-game-app.md` phase 1): `ApkSigner` reads the SHA-256 of an APK's signing certificate from its
+  APK Signing Block (v3, else v2), on this computer or installed on a device, with no library; `ApkFile` carries its
+  `signer` and the `abis` of its native code. `EmulatorInstall.fromFile`, `Layers.fromFile` and `AndroidInstall`
+  (`signedBy`) take the signer the game must have, blank for any, and refuse before installing an APK signed by
+  another key, or built only for processors the device does not run.
+
 - **Reference v2, a 128 GB data disk** (2026-12-10, spec `2026-12-10-reference-data-disk-design.md`): a recipe names
   its data disk (`ReferenceDevice.dataDiskGb`), which `AvdIni` writes as `disk.dataPartition.size`; `ANDROID_34_V2` is
   v1 with 128 GB, sparse, and the newest version. The emulator makes the disk only with 1.2 times its size free, so a

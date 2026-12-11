@@ -276,7 +276,7 @@ class WindowsDiscoveryTest {
                 .orElseThrow();
         long start = System.nanoTime();
         EmulatorInstall.Result result = EmulatorInstall.fromFile(instance,
-                java.nio.file.Path.of(System.getProperty("botmaker.apk")), line -> System.out.println("  … " + line));
+                java.nio.file.Path.of(System.getProperty("botmaker.apk")), "", line -> System.out.println("  … " + line));
         System.out.printf("  %s in %d ms%n", result, (System.nanoTime() - start) / 1_000_000);
         System.out.println("  cached: " + EmulatorAppCache.shared().packages(instance));
         String store = System.getProperty("botmaker.store");
