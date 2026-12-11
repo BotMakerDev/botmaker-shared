@@ -4,6 +4,9 @@
 package com.botmaker.shared.emulator;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.OptionalLong;
 
 import static com.botmaker.shared.emulator.ApkZip.int32;
 import static com.botmaker.shared.emulator.ApkZip.uint16;
@@ -46,6 +49,13 @@ final class ApkLabel {
     /** A decimal or hexadecimal integer: the types a {@code versionCode} is compiled as. */
     private static final int TYPE_INT_DEC = 0x10, TYPE_INT_HEX = 0x11;
     private static final int NO_ENTRY = 0xFFFFFFFF;
+    /** {@code android:name} and {@code android:value}, on {@code <meta-data>}. */
+    private static final int ATTR_NAME = 0x01010003, ATTR_VALUE = 0x01010024;
+    /**
+     * The meta-data Google Play services' client library merges into an app's manifest: the services version the app
+     * was built against, which its library compares with the device's before any call.
+     */
+    static final String PLAY_SERVICES_VERSION = "com.google.android.gms.version";
 
     private ApkLabel() {}
 
@@ -157,14 +167,24 @@ final class ApkLabel {
 
     /** The first start element named {@code name} in compiled XML, or {@code null}. */
     private static Element element(byte[] xml, String name) {
-        if (xml == null || xml.length < 8 || uint16(xml, 0) != RES_XML) return null;
+        List<Element> found = elements(xml, name, true);
+        return found.isEmpty() ? null : found.getFirst();
+    }
+
+    /**
+     * The start elements named {@code name} in compiled XML, only the first when {@code first}; those before a
+     * malformed chunk, none when the document isn't XML.
+     */
+    private static List<Element> elements(byte[] xml, String name, boolean first) {
+        if (xml == null || xml.length < 8 || uint16(xml, 0) != RES_XML) return List.of();
+        List<Element> found = new ArrayList<>();
         StringPool strings = null;
         int[] ids = new int[0];
         int p = uint16(xml, 2);
         while (p + 8 <= xml.length) {
             int type = uint16(xml, p);
             int size = int32(xml, p + 4);
-            if (size < 8 || p + size > xml.length) return null;
+            if (size < 8 || p + size > xml.length) return found; // a damaged tail keeps what came before it
             if (type == RES_STRING_POOL) {
                 strings = StringPool.at(xml, p);
             } else if (type == RES_XML_RESOURCE_MAP) {
@@ -172,11 +192,70 @@ final class ApkLabel {
                 for (int i = 0; i < ids.length; i++) ids[i] = int32(xml, p + uint16(xml, p + 2) + 4 * i);
             } else if (type == RES_XML_START_ELEMENT && strings != null) {
                 int ext = p + uint16(xml, p + 2);
-                if (name.equals(strings.get(int32(xml, ext + 4)))) return new Element(ext, strings, ids);
+                if (name.equals(strings.get(int32(xml, ext + 4)))) {
+                    found.add(new Element(ext, strings, ids));
+                    if (first) return found;
+                }
             }
             p += size;
         }
+        return found;
+    }
+
+    /** A typed value as compiled XML or a resource table holds it: its data type and its 32 bits. */
+    record Typed(int type, int data) {}
+
+    /**
+     * {@code <meta-data android:name="<name>" android:value>} in a compiled manifest: the value as compiled (an
+     * integer, a string index, a resource reference), or {@code null} when no such meta-data. Pure, for the tests.
+     */
+    static Typed metaData(byte[] xml, String name) {
+        for (Element meta : elements(xml, "meta-data", false)) {
+            int ext = meta.ext();
+            int start = uint16(xml, ext + 8);
+            int width = uint16(xml, ext + 10);
+            int count = uint16(xml, ext + 12);
+            boolean named = false;
+            Typed value = null;
+            for (int i = 0; i < count; i++) {
+                int a = ext + start + i * width;
+                int attribute = int32(xml, a + 4);
+                int dataType = xml[a + 15] & 0xFF;
+                int data = int32(xml, a + 16);
+                if (named(meta, attribute, ATTR_NAME, "name")) {
+                    named = name.equals(meta.strings().get(dataType == TYPE_STRING ? data : int32(xml, a + 8)));
+                } else if (named(meta, attribute, ATTR_VALUE, "value")) {
+                    value = new Typed(dataType, data);
+                }
+            }
+            if (named && value != null) return value;
+        }
         return null;
+    }
+
+    /**
+     * The Google Play services version an APK was built against ({@link #PLAY_SERVICES_VERSION}, an integer or a
+     * reference to one), empty when it declares none or the APK doesn't read. Never throws.
+     */
+    static OptionalLong playServicesNeeded(ApkZip.Reader reader) {
+        try {
+            var entries = ApkZip.entries(reader);
+            ApkZip.Entry manifestEntry = ApkZip.find(entries, "AndroidManifest.xml");
+            if (manifestEntry == null) return OptionalLong.empty();
+            Typed value = metaData(ApkZip.bytes(reader, manifestEntry, MANIFEST_MAX), PLAY_SERVICES_VERSION);
+            if (value == null) return OptionalLong.empty();
+            if (integer(value.type())) return OptionalLong.of(Integer.toUnsignedLong(value.data()));
+            if (value.type() != TYPE_REFERENCE) return OptionalLong.empty();
+            ApkZip.Entry tableEntry = ApkZip.find(entries, "resources.arsc");
+            return tableEntry == null ? OptionalLong.empty()
+                    : resolveInteger(ApkZip.bytes(reader, tableEntry, TABLE_MAX), value.data());
+        } catch (Exception e) {
+            return OptionalLong.empty();
+        }
+    }
+
+    private static boolean integer(int type) {
+        return type == TYPE_INT_DEC || type == TYPE_INT_HEX;
     }
 
     /**
@@ -223,6 +302,23 @@ final class ApkLabel {
 
     /** The string resource {@code id} names in a compiled resource table, or {@code null}. Pure, for the tests. */
     static String resolve(byte[] table, int id) {
+        Resolved resolved = chase(table, id);
+        return resolved == null || resolved.value().type() != TYPE_STRING ? null
+                : resolved.values().get(resolved.value().data());
+    }
+
+    /** The integer resource {@code id} names in a compiled resource table, or empty. Pure, for the tests. */
+    static OptionalLong resolveInteger(byte[] table, int id) {
+        Resolved resolved = chase(table, id);
+        return resolved == null || !integer(resolved.value().type()) ? OptionalLong.empty()
+                : OptionalLong.of(Integer.toUnsignedLong(resolved.value().data()));
+    }
+
+    /** A value a reference led to, and the table's strings, which a string value indexes. */
+    private record Resolved(Value value, StringPool values) {}
+
+    /** The value resource {@code id} names, references followed up to four deep, or {@code null}. */
+    private static Resolved chase(byte[] table, int id) {
         if (table == null || table.length < 12 || uint16(table, 0) != RES_TABLE) return null;
         StringPool values = null;
         for (int depth = 0; depth < 4; depth++) {
@@ -240,8 +336,7 @@ final class ApkLabel {
                 p += size;
             }
             if (best == null || values == null) return null;
-            if (best.type() == TYPE_STRING) return values.get(best.data());
-            if (best.type() != TYPE_REFERENCE) return null;
+            if (best.type() != TYPE_REFERENCE) return new Resolved(best, values);
             id = best.data();
         }
         return null;

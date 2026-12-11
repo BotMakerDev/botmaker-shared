@@ -75,7 +75,10 @@ game's signer (`ApkSigner.installed`) is verified at the device's own API level,
 that does not verify there is `Installed.unverified()`, which a pinned run treats as another key. Google Play's newest
 `versionCode` is kept an hour per package and processors (`PlayDownload.newestVersionKept`, `PlayVersions`), what a run
 asks before it starts; `AndroidInstall.updateUnattended` updates from the library or Play's files only, never the Play
-app or a store page, which would wait on the user. Both read the instance's
+app or a store page, which would wait on the user. `AdbDevice.playServicesNeeded` reads the Google Play services
+version an installed app was built against (its manifest's `com.google.android.gms.version`, literal or through
+`resources.arsc`, `ApkLabel.metaData`), which a run compares with the device's `PLAY_SERVICES` version; `logOf` is
+what the app's own process logged, for an app that does not declare it. Both read the instance's
 apps again afterwards, so the game's card has its name and icon. `EmulatorPlatform.newInstance` says how a product
 adds an instance (`NewInstance`): `ldconsole add`, `memuc create 96`, `MuMuManager create -n 1`, or the product's
 own manager for BlueStacks (`HD-MultiInstanceManager`). A create counts as done when

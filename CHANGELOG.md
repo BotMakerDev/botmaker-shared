@@ -14,6 +14,9 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **What Play services an app needs** (2026-12-11, plan `2026-12-11-working-game-app.md` phase 4):
+  `AdbDevice.playServicesNeeded` reads an installed app's `com.google.android.gms.version` meta-data, an integer or
+  a resource it references; `AdbDevice.logOf` reads what the app's running process logged.
 - **Play's newest version is kept an hour; an update can run unattended** (2026-12-11, plan
   `2026-12-11-working-game-app.md` phase 3): `PlayDownload.newestVersionKept` answers from what Play said within the
   hour, per package and processors, a silent Play included but not an ask a stop cut short, kept in

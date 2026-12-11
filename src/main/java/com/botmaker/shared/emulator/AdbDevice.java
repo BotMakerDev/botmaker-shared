@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -1145,6 +1146,31 @@ public final class AdbDevice implements AutoCloseable {
      */
     public long installedVersion(String packageName) {
         return parseVersionCode(shell("dumpsys package " + packageName.replaceAll("[^A-Za-z0-9._]", "")));
+    }
+
+    /** Google Play services' package, whose {@link #installedVersion} an app built against it compares with its own. */
+    public static final String PLAY_SERVICES = "com.google.android.gms";
+
+    /**
+     * The Google Play services version {@code packageName}'s base APK was built against (its manifest's
+     * {@code com.google.android.gms.version}), empty when it declares none or its APK doesn't read. Never throws.
+     */
+    public OptionalLong playServicesNeeded(String packageName) {
+        try {
+            ApkZip.Reader apk = apkReader(packageName);
+            return apk == null ? OptionalLong.empty() : ApkLabel.playServicesNeeded(apk);
+        } catch (RuntimeException unread) {
+            return OptionalLong.empty();
+        }
+    }
+
+    /**
+     * What {@code packageName}'s running process wrote to the log so far ({@code logcat -d --pid}), {@code ""} when
+     * it doesn't run. Throws when the question itself fails.
+     */
+    public String logOf(String packageName) {
+        String pkg = packageName.replaceAll("[^A-Za-z0-9._]", "");
+        return shell("p=$(pidof -s " + pkg + ") && logcat -d --pid=$p");
     }
 
     private static final Pattern VERSION_CODE = Pattern.compile("\\bversionCode=(\\d+)");

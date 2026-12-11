@@ -10,6 +10,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.OptionalLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -112,6 +113,42 @@ class ApkLabelTest {
         assertEquals(ApkLabel.Version.NONE, ApkLabel.manifestVersion(new byte[8]));
     }
 
+    @Test
+    void thePlayServicesVersionAGameWasBuiltAgainstIsReadLiteralOrThroughItsResource() throws Exception {
+        byte[] literal = manifestWithMetaData(attribute(3, -1, 0x10, 261200000));
+        assertEquals(new ApkLabel.Typed(0x10, 261200000), ApkLabel.metaData(literal, ApkLabel.PLAY_SERVICES_VERSION),
+                "the gms meta-data, not the other one before it");
+        assertEquals(OptionalLong.of(261200000), ApkLabel.playServicesNeeded(new ApkIconTest.ArrayReader(
+                ApkIconTest.zip(new String[]{"AndroidManifest.xml"}, new byte[][]{literal}))));
+
+        byte[] referenced = manifestWithMetaData(attribute(3, -1, 0x01, 0x7f0c0000));
+        byte[] table = table(List.of("x"), type(0x0c, "", 0, entries(integer(261200000))));
+        assertEquals(OptionalLong.of(261200000), ApkLabel.resolveInteger(table, 0x7f0c0000));
+        assertEquals(OptionalLong.of(261200000), ApkLabel.playServicesNeeded(new ApkIconTest.ArrayReader(
+                ApkIconTest.zip(new String[]{"AndroidManifest.xml", "resources.arsc"},
+                        new byte[][]{referenced, table}))));
+
+        assertNull(ApkLabel.metaData(manifestWithPackage(literal()), ApkLabel.PLAY_SERVICES_VERSION));
+        assertEquals(OptionalLong.empty(), ApkLabel.playServicesNeeded(new ApkIconTest.ArrayReader(new byte[64])));
+        assertEquals(OptionalLong.empty(), ApkLabel.resolveInteger(table(List.of("x"), type(0x0c, "", 0, entries(0))),
+                0x7f0c0000), "a string is no version");
+    }
+
+    /**
+     * {@code <manifest><meta-data name="other.key" value="7"/><meta-data name="com.google.android.gms.version"
+     * value=…/>}, its attributes named by their strings alone, with no resource map.
+     */
+    private static byte[] manifestWithMetaData(byte[] value) {
+        List<String> strings = List.of("manifest", "meta-data", "name", "value", "com.google.android.gms.version",
+                "other.key");
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        write(body, pool(strings, false));
+        write(body, element(0, new byte[0][]));
+        write(body, element(1, new byte[][]{attribute(2, 5, 0x03, 5), attribute(3, -1, 0x10, 7)}));
+        write(body, element(1, new byte[][]{attribute(2, 4, 0x03, 4), value}));
+        return chunk(0x0003, 8, body.toByteArray());
+    }
+
     /** {@code <manifest package="com.example.solitaire" versionCode="<code>" versionName="1.2.3">}. */
     static byte[] manifestWithVersion(int code) {
         return manifest(new byte[][]{attribute(5, 6, 0x03, 6), attribute(7, -1, 0x10, code),
@@ -127,6 +164,10 @@ class ApkLabelTest {
 
     private static long ref(int id) {
         return (1L << 40) | (id & 0xFFFFFFFFL);
+    }
+
+    private static long integer(int value) {
+        return (2L << 40) | (value & 0xFFFFFFFFL);
     }
 
     private static byte[] manifest(byte[] applicationAttribute) {
@@ -207,10 +248,11 @@ class ApkLabelTest {
             int offset = data.size();
             if (sparse) write(offsets, le(4).putShort((short) i).putShort((short) (offset / 4)).array());
             else write(offsets, sixteen ? le(2).putShort((short) (offset / 4)).array() : le(4).putInt(offset).array());
-            boolean reference = (values[i] >> 40) == 1;
+            long kind = values[i] >> 40;
             ByteBuffer entry = le(16);
             entry.putShort((short) 8).putShort((short) 0).putInt(i);
-            entry.putShort((short) 8).put((byte) 0).put((byte) (reference ? 0x01 : 0x03)).putInt((int) values[i]);
+            entry.putShort((short) 8).put((byte) 0).put((byte) (kind == 1 ? 0x01 : kind == 2 ? 0x10 : 0x03))
+                    .putInt((int) values[i]);
             write(data, entry.array());
             present++;
         }
