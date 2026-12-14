@@ -12,7 +12,7 @@ whoever is debugging a capture, a launch or an OCR result, not for a bot author.
 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
-## [Unreleased]
+## [0.13.0] — 2026-12-14
 
 - **A press before any move goes where the pointer is** (2026-12-14): `XSendEventBackend` kept its own pointer at
   (0, 0) until a move or click placed it, so a bot's `Mouse.down(button)` with no move first pressed the top-left
