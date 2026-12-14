@@ -14,6 +14,10 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A press before any move goes where the pointer is** (2026-12-14): `XSendEventBackend` kept its own pointer at
+  (0, 0) until a move or click placed it, so a bot's `Mouse.down(button)` with no move first pressed the top-left
+  window instead of the one under the cursor. `button` and `scroll` now start the virtual pointer at the real one
+  (`XQueryPointer`) when nothing placed it; after a move it stays the bot's, so a drag keeps working.
 - **What Play services an app needs** (2026-12-11, plan `2026-12-11-working-game-app.md` phase 4):
   `AdbDevice.playServicesNeeded` reads an installed app's `com.google.android.gms.version` meta-data, an integer or
   a resource it references; `AdbDevice.logOf` reads what the app's running process logged.

@@ -38,6 +38,9 @@ public final class XSendEventBackend implements LinuxInputBackend {
     // Virtual pointer position (absolute screen px). Never the real cursor; drives button()/scroll().
     private volatile int lastX = 0;
     private volatile int lastY = 0;
+    // Whether a move or click has set it. Until then a press goes where the real pointer is: Mouse.down(button)
+    // promises the current cursor position, and before 2026-12-14 a bot's first press went to (0, 0).
+    private volatile boolean placed;
 
     public XSendEventBackend(Pointer display) {
         this.display = display;
@@ -62,22 +65,19 @@ public final class XSendEventBackend implements LinuxInputBackend {
         int[] rootXY = translate(window, root, relX, relY);
         Target t = drillDown(window, relX, relY);
         dispatchClick(t.window, t.x, t.y, rootXY[0], rootXY[1], button);
-        lastX = rootXY[0];
-        lastY = rootXY[1];
+        place(rootXY[0], rootXY[1]);
     }
 
     @Override
     public void clickScreen(int xAbs, int yAbs, int button) {
         Target t = drillDown(root, xAbs, yAbs);
         dispatchClick(t.window, t.x, t.y, xAbs, yAbs, button);
-        lastX = xAbs;
-        lastY = yAbs;
+        place(xAbs, yAbs);
     }
 
     @Override
     public void move(int xAbs, int yAbs) {
-        lastX = xAbs;
-        lastY = yAbs;
+        place(xAbs, yAbs);
         // Notify the hovered window so hover-driven UIs update, without touching the real cursor.
         Target t = drillDown(root, xAbs, yAbs);
         send(t.window, X11.MotionNotify, t.x, t.y, xAbs, yAbs, 0, 0, X11.PointerMotionMask);
@@ -86,6 +86,7 @@ public final class XSendEventBackend implements LinuxInputBackend {
 
     @Override
     public void button(int button, boolean press) {
+        placeAtPointer();
         Target t = drillDown(root, lastX, lastY);
         int type = press ? X11.ButtonPress : X11.ButtonRelease;
         long mask = press ? X11.ButtonPressMask : X11.ButtonReleaseMask;
@@ -135,6 +136,7 @@ public final class XSendEventBackend implements LinuxInputBackend {
         }
         int button = amount > 0 ? 4 : 5; // 4 = up/away, 5 = down/toward
         int ticks = Math.abs(amount);
+        placeAtPointer();
         Target t = drillDown(root, lastX, lastY);
         for (int i = 0; i < ticks; i++) {
             send(t.window, X11.ButtonPress, t.x, t.y, lastX, lastY, 0, button, X11.ButtonPressMask);
@@ -145,6 +147,29 @@ public final class XSendEventBackend implements LinuxInputBackend {
     }
 
     // --- helpers ---
+
+    private void place(int xAbs, int yAbs) {
+        lastX = xAbs;
+        lastY = yAbs;
+        placed = true;
+    }
+
+    /** Before any move, the virtual pointer starts where the real one is; it stays put if X cannot say. */
+    private void placeAtPointer() {
+        if (placed) {
+            return;
+        }
+        PointerByReference rootReturn = new PointerByReference();
+        PointerByReference childReturn = new PointerByReference();
+        IntByReference rootX = new IntByReference();
+        IntByReference rootY = new IntByReference();
+        IntByReference winX = new IntByReference();
+        IntByReference winY = new IntByReference();
+        IntByReference mask = new IntByReference();
+        if (X11.INSTANCE.XQueryPointer(display, root, rootReturn, childReturn, rootX, rootY, winX, winY, mask)) {
+            place(rootX.getValue(), rootY.getValue());
+        }
+    }
 
     /** A press+release pair (with a leading motion) delivered to a resolved leaf window. */
     private void dispatchClick(Pointer window, int winX, int winY, int rootX, int rootY, int button) {
