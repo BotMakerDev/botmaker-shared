@@ -12,6 +12,14 @@ whoever is debugging a capture, a launch or an OCR result, not for a bot author.
 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
+## [Unreleased]
+
+- **The scrcpy fast path comes up** (2026-12-15): `ScrcpyChannel.open` read the device name before it opened the
+  control socket, but the server writes the name only once every socket it was asked for is connected, so both
+  sides waited for ever. Every `ScrcpyEmulatorSurface.grab` hung on its first bring-up, holding the surface's lock:
+  🔭 Explore's live frame of a run never came, and the grab of the next run on that device hung behind it. The
+  handshake now follows the server's order: the dummy byte, the control socket, then the name and the size.
+
 ## [0.13.0] — 2026-12-14
 
 - **A press before any move goes where the pointer is** (2026-12-14): `XSendEventBackend` kept its own pointer at

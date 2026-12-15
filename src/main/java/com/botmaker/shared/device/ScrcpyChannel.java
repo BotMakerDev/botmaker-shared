@@ -134,12 +134,15 @@ public final class ScrcpyChannel implements AutoCloseable {
             if (video == null) {
                 throw new IOException("the server never listened on " + socket);
             }
-            Header header = readHeader(video.in());
-            control = connect(device, socket);
-            if (control == null) {
-                throw new IOException("the control socket was refused");
-            }
-            return new ScrcpyChannel(device, process, video, control, header, sink);
+            Handshake<DeviceStream> shake = handshake(video.in(), () -> {
+                DeviceStream opened = connect(device, socket);
+                if (opened == null) {
+                    throw new IOException("the control socket was refused");
+                }
+                return opened;
+            });
+            control = shake.others();
+            return new ScrcpyChannel(device, process, video, control, shake.header(), sink);
         } catch (Exception e) {
             closeAll(control, video, process);
             return null;
@@ -188,8 +191,44 @@ public final class ScrcpyChannel implements AutoCloseable {
      * the decoder would then fail somewhere far away from the cause.
      */
     static Header readHeader(InputStream in) throws IOException {
-        DataInputStream data = new DataInputStream(in);
-        data.readByte();   // dummy byte
+        return handshake(in, () -> null).header();
+    }
+
+    /** Opens the sockets after the video one; a failure is an {@link IOException}. */
+    @FunctionalInterface
+    interface Others<T> {
+        T open() throws IOException;
+    }
+
+    /** The header read, and what {@link Others} opened on the way. */
+    record Handshake<T>(Header header, T others) {}
+
+    /**
+     * The bring-up in the server's order: the dummy byte on the video socket, then {@code others} opened, then the
+     * rest of the header. The server writes the device name only once every socket it was asked for is connected,
+     * so a name read before the control socket opens waits for ever, and so does the server.
+     */
+    static <T> Handshake<T> handshake(InputStream video, Others<T> others) throws IOException {
+        DataInputStream data = new DataInputStream(video);
+        data.readByte();   // dummy byte: the server, not only the tunnel, accepted the video socket
+        T opened = others.open();
+        try {
+            return new Handshake<>(readMeta(data), opened);
+        } catch (IOException | RuntimeException e) {
+            // What was opened is the caller's only once the header read: closed here, it never leaks.
+            if (opened instanceof AutoCloseable closeable) {
+                try {
+                    closeable.close();
+                } catch (Exception ignored) {
+                    // best-effort teardown
+                }
+            }
+            throw e;
+        }
+    }
+
+    /** The device name, the codec and the size, after the dummy byte. */
+    private static Header readMeta(DataInputStream data) throws IOException {
         byte[] name = new byte[DEVICE_NAME_BYTES];
         data.readFully(name);
         int codec = data.readInt();

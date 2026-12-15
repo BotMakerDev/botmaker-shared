@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -168,6 +169,34 @@ class ScrcpyChannelTest {
     void theDeviceNameLosesItsPadding() throws IOException {
         assertEquals("SM_G981B", ScrcpyChannel.readHeader(
                 new ByteArrayInputStream(header("SM_G981B", 0x68323634, 1440, 3200))).deviceName());
+    }
+
+    /**
+     * The server sends the device name only once every socket it was asked for is connected, so the control socket
+     * is opened after the dummy byte and before the name: read the other way round, both sides wait for ever.
+     */
+    @Test
+    void theControlSocketOpensBeforeTheNameIsRead() throws IOException {
+        byte[] bytes = header("Pixel 7", 0x68323634, 1080, 2400);
+        boolean[] controlOpen = {false};
+        InputStream video = new InputStream() {
+            private int next;
+
+            @Override
+            public int read() {
+                if (next > 0 && !controlOpen[0]) throw new AssertionError("the name was read before control opened");
+                return next < bytes.length ? bytes[next++] & 0xFF : -1;
+            }
+        };
+
+        ScrcpyChannel.Handshake<String> shake = ScrcpyChannel.handshake(video, () -> {
+            controlOpen[0] = true;
+            return "control";
+        });
+
+        assertEquals("control", shake.others());
+        assertEquals("Pixel 7", shake.header().deviceName());
+        assertEquals(2400, shake.header().height());
     }
 
     /** One dummy byte, 64 bytes of name, then codec, width, height — all big-endian. */
