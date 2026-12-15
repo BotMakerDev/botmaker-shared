@@ -7,6 +7,7 @@ import com.botmaker.shared.emulator.AdbDevice;
 import com.botmaker.shared.emulator.DeviceStream;
 
 import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -15,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -236,7 +238,10 @@ public final class ScrcpyChannel implements AutoCloseable {
             throw new IOException("the server announced codec 0x" + Integer.toHexString(codec)
                     + ", not the h264 that was asked for");
         }
-        int width = data.readInt();
+        // Up to scrcpy 2 the width and height follow the codec; from 3 they come in a session packet, a packet
+        // header whose first bit is set, with the width in its low half and the height in its size field.
+        int first = data.readInt();
+        int width = first < 0 ? data.readInt() : first;
         int height = data.readInt();
         if (width <= 0 || height <= 0) {
             throw new IOException("the server announced a " + width + "x" + height + " stream");
@@ -349,23 +354,40 @@ public final class ScrcpyChannel implements AutoCloseable {
         return !closed;
     }
 
-    /** Forwards everything the socket delivers to {@code sink} until it ends. */
+    /** Forwards each packet's Annex-B bytes to {@code sink} until the socket ends. */
     private Thread pump(InputStream in, Consumer<byte[]> sink) {
         return start("scrcpy-video", () -> {
-            byte[] buffer = new byte[1 << 16];
             try {
-                int read;
-                while (!closed && (read = in.read(buffer)) > 0) {
-                    byte[] chunk = new byte[read];
-                    System.arraycopy(buffer, 0, chunk, 0, read);
-                    sink.accept(chunk);
-                }
+                unframe(in, sink, () -> closed);
             } catch (Exception e) {
                 // EOF or a dropped connection — either way the stream is over.
             } finally {
                 closed = true;
             }
         });
+    }
+
+    /**
+     * The video socket's packets, each a 12-byte header (8 bytes of timestamp and flags, 4 of size) then that many
+     * bytes, handed to {@code sink} without their header: the decoder reads Annex-B, and a header in its input is
+     * garbage it must resync past. A session packet (first bit set, scrcpy 3 on) carries a size and no payload.
+     */
+    static void unframe(InputStream in, Consumer<byte[]> sink, BooleanSupplier stopped) throws IOException {
+        DataInputStream data = new DataInputStream(in);
+        while (!stopped.getAsBoolean()) {
+            long ptsAndFlags;
+            try {
+                ptsAndFlags = data.readLong();
+            } catch (EOFException end) {
+                return;
+            }
+            int size = data.readInt();
+            if (ptsAndFlags < 0) continue; // a session packet: the size changed, the decoder finds it in the stream
+            if (size < 0) throw new IOException("a packet of " + size + " bytes");
+            byte[] payload = new byte[size];
+            data.readFully(payload);
+            sink.accept(payload);
+        }
     }
 
     /**

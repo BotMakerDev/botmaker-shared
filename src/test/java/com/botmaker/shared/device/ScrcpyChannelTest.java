@@ -199,6 +199,41 @@ class ScrcpyChannelTest {
         assertEquals(2400, shake.header().height());
     }
 
+    /**
+     * From scrcpy 3 the size comes in a session packet after the codec: a 12-byte packet header whose first bit is
+     * set, the width in its low half and the height after it (seen from a 5.1 server: 80000000 00000438 00000780).
+     */
+    @Test
+    void aSessionPacketCarriesTheSize() throws IOException {
+        ByteBuffer buffer = ByteBuffer.allocate(1 + 64 + 4 + 12);
+        buffer.put((byte) 0);
+        buffer.put(new byte[64]);
+        buffer.putInt(0x68323634);
+        buffer.putLong(0x8000_0000_0000_0438L);
+        buffer.putInt(0x780);
+
+        ScrcpyChannel.Header header = ScrcpyChannel.readHeader(new ByteArrayInputStream(buffer.array()));
+
+        assertEquals(1080, header.width());
+        assertEquals(1920, header.height());
+    }
+
+    /** Each packet's 12-byte header is taken off and a session packet passes nothing: ffmpeg gets Annex-B only. */
+    @Test
+    void thePacketHeadersNeverReachTheDecoder() throws IOException {
+        ByteBuffer stream = ByteBuffer.allocate(12 + 3 + 12 + 12 + 2);
+        stream.putLong(0x4000_0000_0000_0000L).putInt(3).put(new byte[] {1, 2, 3});
+        stream.putLong(0x8000_0000_0000_0780L).putInt(0x438);
+        stream.putLong(42).putInt(2).put(new byte[] {4, 5});
+        List<byte[]> payloads = new java.util.ArrayList<>();
+
+        ScrcpyChannel.unframe(new ByteArrayInputStream(stream.array()), payloads::add, () -> false);
+
+        assertEquals(2, payloads.size());
+        assertEquals(List.of((byte) 1, (byte) 2, (byte) 3), List.of(payloads.get(0)[0], payloads.get(0)[1], payloads.get(0)[2]));
+        assertEquals(2, payloads.get(1).length);
+    }
+
     /** One dummy byte, 64 bytes of name, then codec, width, height — all big-endian. */
     private static byte[] header(String name, int codec, int width, int height) {
         ByteBuffer buffer = ByteBuffer.allocate(1 + 64 + 12);

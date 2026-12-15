@@ -19,6 +19,12 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
   sides waited for ever. Every `ScrcpyEmulatorSurface.grab` hung on its first bring-up, holding the surface's lock:
   🔭 Explore's live frame of a run never came, and the grab of the next run on that device hung behind it. The
   handshake now follows the server's order: the dummy byte, the control socket, then the name and the size.
+- **The scrcpy fast path gives frames** (2026-12-15): from scrcpy 3 the size comes in a session packet (a packet
+  header whose first bit is set) instead of two ints after the codec, which the header read as a negative width and
+  refused; every packet's 12-byte header also reached `ffmpeg` with the H.264 it carries. Both are read now, and the
+  decoder gets the Annex-B bytes alone. `ffmpeg` 9 then held every picture of an emulator's stream until its input
+  ended, so `-flags2 showall` makes it hand each one out as it is decoded. A grab of a session is now the newest
+  picture in microseconds, not an ADB screenshot of about a second.
 
 ## [0.13.0] — 2026-12-14
 
