@@ -22,8 +22,9 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 - **The scrcpy fast path gives frames** (2026-12-15): from scrcpy 3 the size comes in a session packet (a packet
   header whose first bit is set) instead of two ints after the codec, which the header read as a negative width and
   refused; every packet's 12-byte header also reached `ffmpeg` with the H.264 it carries. Both are read now, and the
-  decoder gets the Annex-B bytes alone. `ffmpeg` 9 then held every picture of an emulator's stream until its input
-  ended, so `-flags2 showall` makes it hand each one out as it is decoded. A grab of a session is now the newest
+  decoder gets the Annex-B bytes alone. `-fflags nobuffer` made `ffmpeg` drop the packets it probed, the stream's
+  parameters and first keyframe among them, so no picture ever came out (a fixed `-flags2 showall` gave grey ones):
+  it is gone. A grab of a session is now the newest
   picture in microseconds, not an ADB screenshot of about a second.
 
 ## [0.13.0] — 2026-12-14

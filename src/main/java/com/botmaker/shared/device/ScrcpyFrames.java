@@ -71,13 +71,12 @@ final class ScrcpyFrames implements AutoCloseable {
         try {
             Process process = new ProcessBuilder(List.of(binary.getAbsolutePath(),
                     "-hide_banner", "-loglevel", "error",
-                    // Every one of these says the same thing: do not buffer to smooth playback. There is no
-                    // playback — a frame held back to make motion look even is pure latency here.
-                    "-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "32",
-                    // Without it the h264 decoder of ffmpeg 9 holds every picture of an emulator's stream until
-                    // its input ends (seen 2026-12-15: 40 packets in, 0 frames out while the pipe stayed open),
-                    // so a live session never had a frame and every grab fell to the ADB floor.
-                    "-flags2", "showall",
+                    // Both say the same thing: do not buffer to smooth playback. There is no playback — a frame
+                    // held back to make motion look even is pure latency here. Never "-fflags nobuffer": it drops
+                    // the packets read while the input is probed, and those are the stream's parameters and its
+                    // first keyframe, so the decoder never had a picture (2026-12-15: 40 packets in, 0 frames out,
+                    // or with "-flags2 showall" only grey ones).
+                    "-flags", "low_delay", "-probesize", "32",
                     "-f", "h264", "-i", "pipe:0",
                     "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1")).start();
             return new ScrcpyFrames(process, width, height);
