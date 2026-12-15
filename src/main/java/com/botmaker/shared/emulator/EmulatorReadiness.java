@@ -35,8 +35,11 @@ import java.util.function.UnaryOperator;
  */
 public final class EmulatorReadiness {
 
-    /** How long between passes while waiting for an instance to become ready. */
-    private static final long POLL_MS = 2_000;
+    /**
+     * How long between passes while waiting for an instance to become ready: an AVD's copy boots from its snapshot in
+     * seconds, and 2 s between passes lost a second of each run's start on average (2026-12-16).
+     */
+    private static final long POLL_MS = 500;
 
     private EmulatorReadiness() {}
 
