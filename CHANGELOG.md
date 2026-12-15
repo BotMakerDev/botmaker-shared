@@ -14,6 +14,9 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **An AVD's frames come raw** (2026-12-15): `AdbEndpoint.Server.local()` is true for an `emulator-<port>` serial,
+  the adb server's name for an emulator of this machine, so `AdbDevice.screencap` skips the device's PNG encode and
+  the decode here (225–284 ms a frame down to ~195 ms on the reference device).
 - **The scrcpy fast path comes up** (2026-12-15): `ScrcpyChannel.open` read the device name before it opened the
   control socket, but the server writes the name only once every socket it was asked for is connected, so both
   sides waited for ever. Every `ScrcpyEmulatorSurface.grab` hung on its first bring-up, holding the surface's lock:

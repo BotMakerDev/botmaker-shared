@@ -5,6 +5,7 @@ package com.botmaker.shared.emulator;
 
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.regex.Pattern;
 
 /**
  * <b>Where an Android surface's {@code adbd} is</b>, as a closed set of the two shapes that exist — a TCP
@@ -124,13 +125,17 @@ public sealed interface AdbEndpoint permits AdbEndpoint.Tcp, AdbEndpoint.Server 
         }
 
         /**
-         * False, always. A serial is either a USB cable or a wireless device the adb server holds — never a
-         * path that skips the wire, whatever the serial happens to spell.
+         * True only for {@code emulator-<port>}, the name the adb server gives an Android emulator of this machine,
+         * reached over loopback (2026-12-15: an AVD's every frame was a PNG, encoded on the device and decoded
+         * here, a third slower than raw). Any other serial is a USB cable or a wireless device the adb server
+         * holds — never a path that skips the wire, whatever the serial happens to spell.
          */
         @Override
         public boolean local() {
-            return false;
+            return LOCAL_EMULATOR.matcher(serial).matches();
         }
+
+        private static final Pattern LOCAL_EMULATOR = Pattern.compile("emulator-\\d+");
     }
 
     /** Shorthand for the overwhelmingly common case: an {@code adbd} on loopback. */

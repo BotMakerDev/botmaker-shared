@@ -75,6 +75,8 @@ class AdbEndpointTest {
         assertTrue(new AdbEndpoint.Tcp("localhost", 5555).local());
         assertTrue(new AdbEndpoint.Tcp("::1", 5555).local());
         assertTrue(AdbEndpoint.loopback(5555).local());
+        assertTrue(new AdbEndpoint.Server("emulator-5568").local(), "an AVD the adb server names is on loopback");
+        assertFalse(new AdbEndpoint.Server("emulator-x").local());
     }
 
     /** A phone is never local, whichever way it is attached — including a serial that spells an address. */
