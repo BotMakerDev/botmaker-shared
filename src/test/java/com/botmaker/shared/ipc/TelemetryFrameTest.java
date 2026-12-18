@@ -200,6 +200,27 @@ class TelemetryFrameTest {
         assertEquals(Optional.of(new TelemetryEvent.Ask(5, "text", "Name?", List.of(), 3)), TelemetryFrame.ask(older));
     }
 
+    /** A value's ask carries its type and spelled start, after the card; an ask framed before them reads with none. */
+    @Test
+    void aValuesAskCarriesItsTypeAndStartAndAnOlderAskReadsWithNone() throws Exception {
+        TelemetryEvent.Ask value = new TelemetryEvent.Ask(6, "value", "Wait?", List.of(), 2, "g:a",
+                "java.time.Duration", "java.time.Duration.ofSeconds(5)");
+        assertEquals(value, roundTrip(value));
+        assertEquals(TelemetryEvent.Ask.Kind.VALUE, value.asked());
+        assertEquals(TelemetryEvent.Ask.Kind.ORDERED, new TelemetryEvent.Ask(7, "ordered", "", List.of(), -1).asked());
+
+        byte[] frame = frameOf(new TelemetryEvent.Ask(5, "text", "Name?", List.of(), 3, "g:a"));
+        // Without its two last fields (an empty UTF is two bytes each), as a writer before 2026-12-18 framed it.
+        byte[] older = Arrays.copyOf(frame, frame.length - 4);
+        int length = older.length - 4;
+        older[0] = (byte) (length >>> 24);
+        older[1] = (byte) (length >>> 16);
+        older[2] = (byte) (length >>> 8);
+        older[3] = (byte) length;
+        assertEquals(Optional.of(new TelemetryEvent.Ask(5, "text", "Name?", List.of(), 3, "g:a")),
+                TelemetryFrame.ask(older));
+    }
+
     private static byte[] frameOf(TelemetryEvent event) throws Exception {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         TelemetryFrame.write(new DataOutputStream(bos), event);

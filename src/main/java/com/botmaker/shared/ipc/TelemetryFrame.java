@@ -134,6 +134,9 @@ public final class TelemetryFrame {
                 p.writeInt(a.line());
                 // Last, so a reader that predates it reads the rest and leaves it.
                 p.writeUTF(a.plugin());
+                // A value's type and spelled start (2026-12-18), after the card for the same reason.
+                p.writeUTF(a.type());
+                p.writeUTF(a.start());
             }
             case TelemetryEvent.Answer a -> {
                 p.writeByte(TYPE_ANSWER);
@@ -321,7 +324,10 @@ public final class TelemetryFrame {
                     int line = p.readInt();
                     // An older writer's ask ends at its line: no card.
                     String plugin = p.available() > 0 ? p.readUTF() : "";
-                    yield new TelemetryEvent.Ask(id, kind, prompt, choices, line, plugin);
+                    // An older writer's ask ends at its card: no value's type.
+                    String valueType = p.available() > 0 ? p.readUTF() : "";
+                    String start = p.available() > 0 ? p.readUTF() : "";
+                    yield new TelemetryEvent.Ask(id, kind, prompt, choices, line, plugin, valueType, start);
                 }
                 case TYPE_ANSWER -> new TelemetryEvent.Answer(p.readLong(), readNullableString(p));
                 case TYPE_STEP -> new TelemetryEvent.Step(p.readUTF(), p.readUTF(), p.readInt());

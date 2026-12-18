@@ -134,15 +134,27 @@ public sealed interface TelemetryEvent
      * <p>{@code plugin} is the coordinate of the plugin whose status card the ask carries (2026-11-29): the card is that
      * plugin's {@link Status}, sent just before; empty for an ask with no card. It is the frame's last field, so a
      * reader that predates it reads the rest and leaves it.
+     *
+     * <p>{@code type} and {@code start} (2026-12-18, spec {@code 2026-12-12-ask-once-choices-design.md}): a
+     * {@link Kind#VALUE}'s binary type name and its first value spelled as Java, blank otherwise; after the card, read
+     * the same way. A {@link Kind#ONE} or {@link Kind#ORDERED} is answered with positions from 0 ({@code 2,0}), a
+     * value with its Java.
      */
-    record Ask(long id, String kind, String prompt, List<String> choices, int line, String plugin)
-            implements TelemetryEvent {
+    record Ask(long id, String kind, String prompt, List<String> choices, int line, String plugin, String type,
+               String start) implements TelemetryEvent {
 
         public Ask {
             kind = kind == null ? "" : kind;
             prompt = prompt == null ? "" : prompt;
             choices = choices == null ? List.of() : List.copyOf(choices);
             plugin = plugin == null ? "" : plugin;
+            type = type == null ? "" : type;
+            start = start == null ? "" : start;
+        }
+
+        /** An ask of one of the older kinds, with the card of {@code plugin}. */
+        public Ask(long id, String kind, String prompt, List<String> choices, int line, String plugin) {
+            this(id, kind, prompt, choices, line, plugin, "", "");
         }
 
         /** An ask with no card. */
@@ -167,6 +179,12 @@ public sealed interface TelemetryEvent
             YES_NO("yes-no"),
             /** One of {@link Ask#choices()}, answered as the choice's text. */
             CHOICE("choice"),
+            /** A value of {@link Ask#type()}, answered as its Java (2026-12-18). */
+            VALUE("value"),
+            /** One of {@link Ask#choices()}, answered as its position from 0 (2026-12-18). */
+            ONE("one"),
+            /** Several of {@link Ask#choices()}, first first, answered as their positions joined by commas. */
+            ORDERED("ordered"),
             /** A kind this build does not know: asked as text. */
             UNKNOWN("");
 

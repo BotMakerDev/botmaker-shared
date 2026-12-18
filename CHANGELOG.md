@@ -14,6 +14,8 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **An ask carries a value's type and start** (2026-12-18): `TelemetryEvent.Ask` gains `type` and `start`, framed
+  after the card's plugin, and kinds `value`, `one` and `ordered`; a frame without them still reads.
 - **An AVD's frames come raw** (2026-12-15): `AdbEndpoint.Server.local()` is true for an `emulator-<port>` serial,
   the adb server's name for an emulator of this machine, so `AdbDevice.screencap` skips the device's PNG encode and
   the decode here (225–284 ms a frame down to ~195 ms on the reference device).
