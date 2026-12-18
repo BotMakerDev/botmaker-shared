@@ -62,6 +62,24 @@ class TelemetryChannelTest {
         }
     }
 
+    /** A question the run answers in its own window tells the host, and a later host answer is dropped. */
+    @Test
+    void aQuestionAnsweredHereTellsTheHost() throws Exception {
+        BlockingQueue<TelemetryEvent> received = new ArrayBlockingQueue<>(8);
+        try (TelemetryServer server = new TelemetryServer("secret", received::offer);
+             TelemetryClient client = new TelemetryClient(server.port(), "secret")) {
+            CompletableFuture<String> rank = client.ask("ordered", "Device?", List.of("Pixel", "iPad"), -1);
+            TelemetryEvent.Ask asked = (TelemetryEvent.Ask) received.poll(3, TimeUnit.SECONDS);
+
+            assertTrue(client.answered(rank, "1,0"));
+            assertEquals("1,0", rank.get(3, TimeUnit.SECONDS));
+            assertEquals(new TelemetryEvent.Answer(asked.id(), "1,0"), received.poll(3, TimeUnit.SECONDS));
+            assertFalse(client.answered(rank, "0"), "answered once");
+            assertTrue(server.reply(new TelemetryEvent.Answer(asked.id(), "0")));
+            assertEquals("1,0", rank.get(), "the host's later answer changes nothing");
+        }
+    }
+
     @Test
     void anOpenQuestionFailsWhenTheHostGoesAway() throws Exception {
         BlockingQueue<TelemetryEvent> received = new ArrayBlockingQueue<>(8);

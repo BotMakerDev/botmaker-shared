@@ -140,6 +140,20 @@ public final class TelemetryClient implements AutoCloseable {
         return answer;
     }
 
+    /**
+     * Answers {@code asked}, a question {@link #ask} sent, here in the run (2026-12-18: the run's own window): the
+     * host is told, so it drops the question everywhere else, and {@code asked} completes with {@code value}
+     * ({@code null}: they cancelled). False when the host answered first, or the question is no longer open.
+     */
+    public boolean answered(CompletableFuture<String> asked, String value) {
+        for (Map.Entry<Long, CompletableFuture<String>> open : questions.entrySet()) {
+            if (open.getValue() != asked || !questions.remove(open.getKey(), asked)) continue;
+            queue.offer(new TelemetryEvent.Answer(open.getKey(), value));
+            return asked.complete(value);
+        }
+        return false;
+    }
+
     private void run() {
         int reconnects = 0;
         while (!disabled) {

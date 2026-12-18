@@ -59,7 +59,10 @@ public final class TelemetryFrame {
     private static final int TYPE_LOG = 5;
     /** A question the bot asks ({@link TelemetryEvent.Ask}), added the same way (2026-10-01). */
     private static final int TYPE_ASK = 6;
-    /** The host's reply ({@link TelemetryEvent.Answer}), the one tag a host writes and a bot reads. */
+    /**
+     * The host's reply ({@link TelemetryEvent.Answer}), the one tag a host writes and a bot reads; since 2026-12-18 a
+     * bot writes it too, for a question it answered in its own window ({@link #answer}).
+     */
     private static final int TYPE_ANSWER = 7;
     /** Where the bot is in its program ({@link TelemetryEvent.Step}), added the same way (2026-10-05). */
     private static final int TYPE_STEP = 8;
@@ -258,6 +261,22 @@ public final class TelemetryFrame {
         }
         try {
             return Optional.of((TelemetryEvent.Ask) decode(frame));
+        } catch (FrameFormatException unreadable) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * The answer a bot gave {@code frame}'s question itself, in its own window (2026-12-18), or empty when the frame
+     * carries something else or cannot be read: a host reads it to drop that question everywhere else.
+     */
+    public static Optional<TelemetryEvent.Answer> answer(byte[] frame) {
+        if (frame == null || frame.length <= 5 || (frame[4] & 0xFF) != PROTOCOL_VERSION
+                || (frame[5] & 0xFF) != TYPE_ANSWER) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of((TelemetryEvent.Answer) decode(frame));
         } catch (FrameFormatException unreadable) {
             return Optional.empty();
         }

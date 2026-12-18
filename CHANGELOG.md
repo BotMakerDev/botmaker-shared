@@ -14,6 +14,9 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **A run answers its own question** (2026-12-18): `TelemetryClient.answered(future, value)` takes a question the run
+  answered in its own window, completes it and tells the host by an `Answer` frame, which the host reads with
+  `TelemetryFrame.answer`; a host's later answer to it is dropped.
 - **An ask carries a value's type and start** (2026-12-18): `TelemetryEvent.Ask` gains `type` and `start`, framed
   after the card's plugin, and kinds `value`, `one` and `ordered`; a frame without them still reads.
 - **An AVD's frames come raw** (2026-12-15): `AdbEndpoint.Server.local()` is true for an `emulator-<port>` serial,
