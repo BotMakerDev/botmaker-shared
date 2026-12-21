@@ -12,7 +12,7 @@ whoever is debugging a capture, a launch or an OCR result, not for a bot author.
 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
-## [Unreleased]
+## [0.14.0] — 2026-12-21
 
 - **GitHub sign-in uses the BotMaker OAuth App** (2026-12-21): `GitHubConfig.OAUTH_CLIENT_ID` is
   `Ov23liA6PnUPwbIlFWgs`, the app Firebase's GitHub provider holds, so a Studio account signed in with GitHub no
