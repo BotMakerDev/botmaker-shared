@@ -14,6 +14,10 @@ Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
 ## [Unreleased]
 
+- **GitHub sign-in uses the BotMaker OAuth App** (2026-12-21): `GitHubConfig.OAUTH_CLIENT_ID` is
+  `Ov23liA6PnUPwbIlFWgs`, the app Firebase's GitHub provider holds, so a Studio account signed in with GitHub no
+  longer fails with `INVALID_IDP_RESPONSE`. A GitHub token from the old app keeps working for publishing; signing in
+  again gets one from the new app.
 - **A run answers its own question** (2026-12-18): `TelemetryClient.answered(future, value)` takes a question the run
   answered in its own window, completes it and tells the host by an `Answer` frame, which the host reads with
   `TelemetryFrame.answer`; a host's later answer to it is dropped.

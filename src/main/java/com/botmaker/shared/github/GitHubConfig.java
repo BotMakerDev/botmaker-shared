@@ -26,7 +26,11 @@ public final class GitHubConfig {
 
     private GitHubConfig() {}
 
-    public static final String OAUTH_CLIENT_ID = "Ov23lizugeHUiWl7WZhQ";
+    /**
+     * The BotMaker OAuth App, the one Firebase's GitHub provider holds too (2026-12-21): a token from any other app
+     * is refused by Firebase's {@code signInWithIdp} with {@code INVALID_IDP_RESPONSE}.
+     */
+    public static final String OAUTH_CLIENT_ID = "Ov23liA6PnUPwbIlFWgs";
 
     /**
      * The person who maintains the project — a GitHub <b>login</b>, never a repository owner.
