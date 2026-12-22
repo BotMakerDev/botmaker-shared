@@ -20,7 +20,9 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * The Android emulator's own API, over gRPC on loopback: an emulator started with {@link #arguments} answers it. Its
@@ -46,17 +48,22 @@ public final class EmulatorGrpc implements AutoCloseable {
     private static final Metadata.Key<String> AUTHORIZATION =
             Metadata.Key.of("authorization", Metadata.ASCII_STRING_MARSHALLER);
 
-    private final int port;
+    private final Supplier<Optional<String>> token;
     private final ManagedChannel channel;
 
-    private EmulatorGrpc(int port, ManagedChannel channel) {
-        this.port = port;
+    private EmulatorGrpc(Supplier<Optional<String>> token, ManagedChannel channel) {
+        this.token = token;
         this.channel = channel;
     }
 
     /** A channel to the emulator whose gRPC answers on {@code port} of loopback; nothing is sent yet. */
     public static EmulatorGrpc open(int port) {
-        return new EmulatorGrpc(port, OkHttpChannelBuilder.forAddress("127.0.0.1", port).usePlaintext().build());
+        return open(port, () -> EmulatorTokens.of(port));
+    }
+
+    /** {@link #open(int)} with the token {@code token} gives, asked at each call. */
+    static EmulatorGrpc open(int port, Supplier<Optional<String>> token) {
+        return new EmulatorGrpc(token, OkHttpChannelBuilder.forAddress("127.0.0.1", port).usePlaintext().build());
     }
 
     /**
@@ -70,7 +77,7 @@ public final class EmulatorGrpc implements AutoCloseable {
     /** The snapshot calls, each given {@code within} to answer, with the token the emulator has now. */
     private SnapshotServiceGrpc.SnapshotServiceBlockingStub snapshots(Duration within) {
         Metadata headers = new Metadata();
-        EmulatorTokens.of(port).ifPresent(token -> headers.put(AUTHORIZATION, "Bearer " + token));
+        token.get().ifPresent(secret -> headers.put(AUTHORIZATION, "Bearer " + secret));
         return SnapshotServiceGrpc.newBlockingStub(channel)
                 .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers))
                 .withDeadlineAfter(within.toMillis(), TimeUnit.MILLISECONDS);

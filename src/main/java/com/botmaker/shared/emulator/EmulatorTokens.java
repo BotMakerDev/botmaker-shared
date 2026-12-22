@@ -11,7 +11,9 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -38,31 +40,38 @@ final class EmulatorTokens {
                 pid -> ProcessHandle.of(pid).filter(ProcessHandle::isAlive).isPresent());
     }
 
-    /** {@link #of(int)} in the given folders; an emulator that was killed leaves its file, so only a live one counts. */
+    /** A token and when its emulator wrote it. */
+    private record Written(String token, FileTime at) {}
+
+    /**
+     * {@link #of(int)} in the given folders. An emulator that was killed leaves its file, so only a live one counts; and
+     * another program may have been given its number since, so of several files the newest is the one that runs.
+     */
     static Optional<String> of(int port, List<Path> folders, LongPredicate alive) {
+        List<Written> found = new ArrayList<>();
         for (Path folder : folders) {
             if (!Files.isDirectory(folder)) continue;
             try (DirectoryStream<Path> files = Files.newDirectoryStream(folder, "pid_*.ini")) {
                 for (Path file : files) {
                     Matcher name = FILE.matcher(file.getFileName().toString());
                     if (!name.matches() || !alive.test(Long.parseLong(name.group(1)))) continue;
-                    Optional<String> token = token(file, port);
-                    if (token.isPresent()) return token;
+                    token(file, port).ifPresent(found::add);
                 }
             } catch (IOException | RuntimeException e) {
                 Diag.log("[Emulator] " + folder + " was not read: " + e.getClass().getSimpleName());
             }
         }
-        return Optional.empty();
+        return found.stream().max(Comparator.comparing(Written::at)).map(Written::token);
     }
 
     /** The token in {@code file} when it is of the emulator on {@code port}; a file that went meanwhile has none. */
-    private static Optional<String> token(Path file, int port) {
+    private static Optional<Written> token(Path file, int port) {
         try {
             List<String> lines = Files.readAllLines(file);
             if (!lines.contains(PORT + port)) return Optional.empty();
+            FileTime at = Files.getLastModifiedTime(file);
             return lines.stream().filter(line -> line.startsWith(TOKEN)).map(line -> line.substring(TOKEN.length()))
-                    .filter(token -> !token.isBlank()).findFirst();
+                    .filter(token -> !token.isBlank()).findFirst().map(token -> new Written(token, at));
         } catch (IOException e) {
             return Optional.empty();
         }
@@ -70,7 +79,7 @@ final class EmulatorTokens {
 
     /**
      * Where an emulator may announce itself, its own order: the system's folder for running programs, else
-     * {@code ANDROID_EMULATOR_HOME} or {@code ~/.android}.
+     * {@code ANDROID_EMULATOR_HOME}, {@code ANDROID_SDK_HOME/.android} or {@code ~/.android}.
      */
     static List<Path> folders(Map<String, String> env, Os os, Path userHome) {
         List<Path> roots = new ArrayList<>();
@@ -84,6 +93,7 @@ final class EmulatorTokens {
             }
         }
         named(env, "ANDROID_EMULATOR_HOME").ifPresent(roots::add);
+        named(env, "ANDROID_SDK_HOME").ifPresent(home -> roots.add(home.resolve(".android")));
         roots.add(userHome.resolve(".android"));
         return roots.stream().map(root -> root.resolve("avd").resolve("running")).distinct().toList();
     }
