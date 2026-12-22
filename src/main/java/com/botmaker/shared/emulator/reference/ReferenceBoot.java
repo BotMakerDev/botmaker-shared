@@ -75,8 +75,9 @@ public final class ReferenceBoot {
     public static List<String> command(Path emulator, ReferenceDevice recipe, String snapshot, int port,
                                        PcSettings pc) {
         List<String> command = new ArrayList<>(List.of(emulator.toString(), "-avd", recipe.avdName(),
-                "-port", Integer.toString(port), "-grpc", Integer.toString(EmulatorGrpc.portFor(port)),
-                "-gpu", recipe.gpu().id(), "-snapshot", snapshot,
+                "-port", Integer.toString(port)));
+        command.addAll(EmulatorGrpc.arguments(port));
+        command.addAll(List.of("-gpu", recipe.gpu().id(), "-snapshot", snapshot,
                 "-read-only", "-no-snapshot-save", "-no-boot-anim"));
         if (!pc.sound()) command.add("-no-audio");
         return List.copyOf(command);
@@ -90,8 +91,9 @@ public final class ReferenceBoot {
     public static List<String> keptCommand(Path emulator, ReferenceDevice recipe, KeptDevice device, int port,
                                            PcSettings pc) {
         List<String> command = new ArrayList<>(List.of(emulator.toString(), "-avd", device.avd(),
-                "-port", Integer.toString(port), "-grpc", Integer.toString(EmulatorGrpc.portFor(port)),
-                "-gpu", recipe.gpu().id(), "-no-snapshot", "-no-boot-anim"));
+                "-port", Integer.toString(port)));
+        command.addAll(EmulatorGrpc.arguments(port));
+        command.addAll(List.of("-gpu", recipe.gpu().id(), "-no-snapshot", "-no-boot-anim"));
         if (!pc.sound()) command.add("-no-audio");
         return List.copyOf(command);
     }

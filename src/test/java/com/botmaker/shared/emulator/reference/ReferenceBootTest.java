@@ -265,7 +265,7 @@ class ReferenceBootTest {
                 PcSettings.defaults());
 
         assertEquals(List.of(EMULATOR.toString(), "-avd", "BotMaker_android-34_v1", "-port", "5556", "-grpc", "8556",
-                "-gpu", "swangle_indirect", "-snapshot", "reference", "-read-only", "-no-snapshot-save",
+                "-grpc-use-token", "-gpu", "swangle_indirect", "-snapshot", "reference", "-read-only", "-no-snapshot-save",
                 "-no-boot-anim", "-no-audio"), command);
         assertFalse(command.contains("-no-snapshot-load") || command.contains("-wipe-data"));
     }
@@ -282,6 +282,19 @@ class ReferenceBootTest {
         assertEquals("host", command.get(command.indexOf("-gpu") + 1));
         List<String> writable = Layers.writableCommand(EMULATOR, fast, ReferenceBuild.SNAPSHOT, 5556);
         assertEquals("host", writable.get(writable.indexOf("-gpu") + 1));
+    }
+
+    /** {@code -grpc} alone lets the whole network see and press the device: it never goes without its token. */
+    @Test
+    void noEmulatorOpensItsGrpcWithoutAToken() {
+        PcSettings pc = PcSettings.defaults();
+
+        for (List<String> command : List.of(ReferenceBoot.command(EMULATOR, RECIPE, ReferenceBuild.SNAPSHOT, 5556, pc),
+                ReferenceBoot.keptCommand(EMULATOR, RECIPE, KEPT, 5556, pc),
+                Layers.writableCommand(EMULATOR, RECIPE, ReferenceBuild.SNAPSHOT, 5556))) {
+            int grpc = command.indexOf("-grpc");
+            assertEquals(List.of("-grpc", "8556", "-grpc-use-token"), command.subList(grpc, grpc + 3));
+        }
     }
 
     /** A copy starts on the recipe's pinned build in the cache, told where the SDK and the AVDs are. */

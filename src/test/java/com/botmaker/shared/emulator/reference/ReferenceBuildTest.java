@@ -105,8 +105,8 @@ class ReferenceBuildTest {
         assertEquals(List.of("no\n"), host.inputs.entrySet().stream()
                 .filter(e -> e.getKey().contains("avdmanager create avd")).map(Map.Entry::getValue).toList(),
                 "avdmanager's custom hardware profile question is answered no");
-        assertTrue(host.ran("emulator -avd BotMaker_android-34_v1 -port 5560 -grpc 8560 -gpu swangle_indirect"
-                + " -no-snapshot-load"));
+        assertTrue(host.ran("emulator -avd BotMaker_android-34_v1 -port 5560 -grpc 8560 -grpc-use-token"
+                + " -gpu swangle_indirect -no-snapshot-load"));
         assertTrue(host.ran("shell settings put global window_animation_scale 0"));
         assertTrue(host.ran("shell cmd uimode night yes && cmd uimode night no"));
         assertTrue(host.ran("shell cmd notification set_dnd none"));

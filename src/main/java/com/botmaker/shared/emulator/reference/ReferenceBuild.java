@@ -391,11 +391,12 @@ public final class ReferenceBuild {
             host.write(config, merged(host.read(config).orElse(""), AvdIni.lines(recipe, abi, pc)));
 
             progress.accept(BuildStep.COLD_BOOT);
-            Started emulator = host.start(List.of(tools.emulator().toString(), "-avd", recipe.avdName(), "-port",
-                    Integer.toString(tools.port()), "-grpc", Integer.toString(tools.grpcPort()), "-gpu",
-                    recipe.gpu().id(), "-no-snapshot-load", "-no-snapshot-save", "-no-boot-anim",
-                    "-no-window", "-no-audio", "-change-locale", recipe.locale(), "-timezone", recipe.timezone()),
-                    tools.env());
+            List<String> boot = new ArrayList<>(List.of(tools.emulator().toString(), "-avd", recipe.avdName(),
+                    "-port", Integer.toString(tools.port())));
+            boot.addAll(EmulatorGrpc.arguments(tools.port()));
+            boot.addAll(List.of("-gpu", recipe.gpu().id(), "-no-snapshot-load", "-no-snapshot-save", "-no-boot-anim",
+                    "-no-window", "-no-audio", "-change-locale", recipe.locale(), "-timezone", recipe.timezone()));
+            Started emulator = host.start(List.copyOf(boot), tools.env());
             try {
                 return booted(recipe, progress, tools, host, avd, emulator);
             } finally {

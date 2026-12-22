@@ -12,6 +12,15 @@ whoever is debugging a capture, a launch or an OCR result, not for a bot author.
 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
+## [Unreleased]
+
+- **An emulator's control port is closed to the network** (2026-12-22): every emulator BotMaker starts (a copy of the
+  reference device, a layer, a kept device, a build) took `-grpc <port>` alone, which listens on every network
+  interface with no password, so anyone on the same network could see the device's screen and press on it while it
+  ran. They now start with `-grpc-use-token` (`EmulatorGrpc.arguments`): the port listens on this PC only, and
+  `EmulatorGrpc` sends the token the emulator wrote for this user (`EmulatorTokens`). An emulator started before the
+  upgrade keeps its open port until it is stopped.
+
 ## [0.14.0] — 2026-12-21
 
 - **GitHub sign-in uses the BotMaker OAuth App** (2026-12-21): `GitHubConfig.OAUTH_CLIENT_ID` is
