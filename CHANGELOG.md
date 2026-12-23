@@ -12,7 +12,7 @@ whoever is debugging a capture, a launch or an OCR result, not for a bot author.
 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first.
 
-## [Unreleased]
+## [0.14.1] — 2026-12-23
 
 - **An emulator's control port is closed to the network** (2026-12-22): every emulator BotMaker starts (a copy of the
   reference device, a layer, a kept device, a build) took `-grpc <port>` alone, which listens on every network
