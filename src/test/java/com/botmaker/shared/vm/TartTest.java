@@ -183,16 +183,17 @@ class TartTest {
 
     /**
      * The script itself, run here: a bundle whose path has a regular expression's characters, its program a copy of
-     * {@code sleep}. GNU's {@code base64} spells macOS's {@code -D} as {@code -d}.
+     * {@code sh} waiting on its input. Not of {@code sleep}: Ubuntu's is one program for all of coreutils, which ends at
+     * once under a name it doesn't know. GNU's {@code base64} spells macOS's {@code -D} as {@code -d}.
      */
     @Test
     @EnabledOnOs(OS.LINUX)
     void aMacGamesScriptFindsAndStopsItsBundlesProcess(@TempDir Path root) throws Exception {
         Path app = root.resolve("Game (Beta)+[1].app");
         Path program = Files.createDirectories(app.resolve("Contents/MacOS")).resolve("Game");
-        Files.copy(Path.of("/bin/sleep"), program);
+        Files.copy(Path.of("/bin/sh"), program);
         program.toFile().setExecutable(true);
-        Process game = new ProcessBuilder(program.toString(), "60").start();
+        Process game = new ProcessBuilder(program.toString(), "-c", "read line").start();
         try {
             LaunchSpec spec = new LaunchSpec(LaunchKind.DESKTOP, app.toString());
             GuestGame.Found running = GuestGame.parse(run(GuestGame.macScript(spec, false).orElseThrow()));
