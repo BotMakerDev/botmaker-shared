@@ -196,6 +196,13 @@
             <version>5.10.2</version>
             <scope>test</scope>
         </dependency>
+        <!-- Tests: which package may use which, read from the class files (ArchitectureTest). -->
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit</artifactId>
+            <version>1.5.1</version>
+            <scope>test</scope>
+        </dependency>
         <!-- Tests: a Linux game VM's answer is YAML, read in its guest only; LinuxAutoinstallTest parses it here. -->
         <dependency>
             <groupId>org.yaml</groupId>
